@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card p-4 mb-4">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+        <div>
+            <h1 class="display-6 fw-bold mb-1"><span class="text-gradient">Contributor Account</span></h1>
+            <p class="text-muted mb-0">
+                Signed in as <strong>{{ contributor.full_name }}</strong>
+                (<code>{{ contributor.username }}</code>) &middot; {{ contributor.institution }}
+            </p>
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="/submit" class="btn btn-gradient btn-sm">Submit New Data</a>
+            <a href="/account/change-password" class="btn btn-outline-primary btn-sm">Change Password</a>
+            {% if contributor.is_admin %}
+            <a href="/admin" class="btn btn-outline-success btn-sm">Admin Dashboard</a>
+            {% endif %}
+            <form method="post" action="/logout" class="m-0">
+                <button type="submit" class="btn btn-outline-secondary btn-sm">Sign out</button>
+            </form>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-6">
+        <div class="card p-4 h-100">
+            <h2 class="h5 fw-bold mb-3">My PDF Extraction Jobs ({{ pdf_jobs|length }})</h2>
+            {% if pdf_jobs %}
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Job</th>
+                            <th>Pipeline</th>
+                            <th>Review</th>
+                            <th class="text-end">Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for j in pdf_jobs %}
+                        <tr>
+                            <td>
+                                <div class="fw-semibold small text-truncate" style="max-width: 180px;" title="{{ j.filename }}">{{ j.filename }}</div>
+                                <div class="small text-muted font-monospace">{{ j.job_id }}</div>
+                            </td>
+                            <td>
+                                <span class="badge {{ 'bg-success' if j.pipeline_status == 'awaiting_admin' else ('bg-danger' if j.pipeline_status == 'failed' else 'bg-info text-dark') }}">
+                                    {{ j.pipeline_status }}
+                                </span>
+                            </td>
+                            <td>
+                                <span class="badge {{ 'bg-success' if j.admin_status in ('approved', 'completed', 'enriching') else ('bg-danger' if j.admin_status == 'rejected' else 'bg-warning text-dark') }}">
+                                    {{ j.admin_status }}
+                                </span>
+                            </td>
+                            <td class="text-end">
+                                <a href="/submissions/job/{{ j.job_id }}" class="btn btn-outline-primary btn-sm">Track</a>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="small text-muted mb-0">You have not uploaded any research PDFs yet.</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="card p-4 h-100">
+            <h2 class="h5 fw-bold mb-3">My Structured Submissions ({{ submissions|length }})</h2>
+            {% if submissions %}
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Type</th>
+                            <th>Entry / Sequence</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for s in submissions %}
+                        <tr>
+                            <td class="font-monospace small">#{{ s.id }}</td>
+                            <td class="small">{{ 'New Peptide' if s.submission_type == 'new_peptide' else 'New Activity' }}</td>
+                            <td class="font-monospace small">
+                                {% if s.entry_id %}
+                                <a href="/search/peptide/{{ s.entry_id }}">{{ s.entry_id }}</a>
+                                {% elif s.sequence %}
+                                {{ s.sequence[:20] }}{{ '...' if s.sequence|length > 20 else '' }}
+                                {% else %}&mdash;{% endif %}
+                            </td>
+                            <td>
+                                <span class="badge {{ 'bg-success' if s.status == 'approved' else ('bg-danger' if s.status == 'rejected' else 'bg-warning text-dark') }}">
+                                    {{ s.status }}
+                                </span>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="small text-muted mb-0">You have not submitted any structured peptide or activity records yet.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

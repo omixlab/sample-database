@@ -3062,11 +3062,76 @@ it cannot be forgotten again. It costs no model calls.
   `sample/__init__.py` and `docs/conf.py` each carried it, all three read `1.0.0`/`1.0` by luck
   rather than by construction. `generate-zenodo-dump --bump major|minor|patch` writes all three
   together, resetting the components below the bumped one (`1.4.7 --bump minor` is `1.5.0`, not
-  `1.5.7`), and the tarball is named `zenodo_dump-v<version>.tar.gz` with a `.sha256` sidecar, so
-  two releases can no longer share a filename -- the old one was always `zenodo_dump.tar.gz`.
+  `1.5.7`), and the tarball is named `sAMPle-version-<version>.tar.gz` with a `.sha256` sidecar,
+  so two releases can no longer share a filename -- the old one was always `zenodo_dump.tar.gz`.
+  Renamed from `zenodo_dump-v<version>` later the same day: the artifact is named for the release
+  it is, not for the directory this repository happens to build it in, and `--transform` renames
+  the archive's single top-level directory to match, so unpacking cannot land a `zenodo_dump/` on
+  someone who downloaded `sAMPle-version-1.0.0.tar.gz`. The build also renders a generated
+  landing page for the record; see `sample/zenodo_index.py`.
   `read_version` **refuses to build when the three disagree** rather than picking one: a wrong
   version on an archive is worse than a failed build, because the archive outlives the mistake.
   `docs/conf.py` is compared on `major.minor` only, which is Sphinx's convention and not drift.
+
+- **A Zenodo record showed a tarball and a checksum, and nothing else (2026-11-24).** Zenodo lists
+  a record's files by name, so a visitor's only way to learn what the 12.5 GB held was to download
+  and unpack 7 GB of it. `sample/zenodo_index.py` renders a landing page on every build -- overview,
+  file tree with measured counts and sizes, and an explanation of every entry -- written both into
+  the archive as `index.html` and beside the tarball as `sAMPle-version-<version>.index.html`,
+  which is the copy uploaded to the record. **It is generated from `MANIFEST.json`, not written by
+  hand**, for the same reason the manifest exists: a hand-maintained description of a 105,000-file
+  archive is a second copy of a generated fact, and the second copy is the one that goes stale. The
+  served-model count on the page is obtained by counting `flaml.pkl` files rather than by being
+  typed, and `check_documented` warns at build time when a declared entry has no explanation, so a
+  new release tree appears on the page under *Undocumented entries* instead of as a bare row. The
+  README was changed in the same pass to stop repeating the archive's counts and point at the
+  manifest and the page instead -- it had already drifted twice, carrying `29` models and `208`
+  stale files after both had changed.
+
+- **Two concurrent builds corrupted the archive and both exited 0 (2026-11-24).** Two
+  `make step_54` runs overlapped by three minutes. They rsynced into the same directory and wrote
+  the same tarball, and the first computed its SHA-256 over a file the second was still writing, so
+  the archive shipped with a sidecar that did not match it -- detectable only by re-running
+  `sha256sum`, which is exactly what a sidecar exists to avoid. `build` now holds an advisory
+  `flock` on `data/.zenodo_dump.lock` and raises `BuildInProgress` instead of starting, naming the
+  conflict. `flock` rather than a lock file guarded by existence, so a build killed mid-run leaves
+  nothing for the next one to clear; a `--dry-run` does not take the lock, because inspecting a
+  build in progress is legitimate.
+
+- **The 23 pathogen-specific MIC/MBC/IC50 classifiers retired outright, 2026-11-25, on request:
+  out of the paper's Table 3, out of the served tree.** Each passed its own held-out quality gate
+  (ROC-AUC 0.873-0.975), but delivered precision 0.019-0.477 at deployment prevalence
+  (0.23-13.9%). The artifacts moved to
+  `data/sample_final_release/models_retired/general/organism_specific/`, and
+  `model_registry.list_models` gained a backstop guard for the `general/organism_specific`
+  namespace (mirroring the earlier synergy guard), because a future `train_flaml_tasks` run
+  pointed at `--model-dir data/sample_final_release/models` would otherwise re-create and
+  re-serve the namespace. Only the general antibacterial classifier is served now.
+  - **What justified it, measured rather than asserted.** Stacking Tomek cleaning, 10:1 random
+    undersampling and `scale_pos_weight` recomputed *after* resampling trains every one of the 23
+    to an effectively balanced 50:50 loss (`spw` measured at exactly `10.0` across all 23, equal
+    to the undersampling ratio by construction) rather than to the task's true 0.23-13.9%
+    prevalence. Standard prior-shift correction puts the equal-posterior-odds score at
+    p_hat=1-pi -- 0.947-0.998 across the 23 tasks -- well above every calibrated cutoff
+    (0.414-0.784), and out-of-fold calibration cannot fix this because it is calibrated on the
+    same undersampled split, not on natural-prevalence scores. PR-AUC bounds the best reachable
+    precision on each curve (PR-AUC is a convex combination of the curve's precisions), which
+    splits the 23 three ways: 5 are mis-thresholded and recoverable in principle by recalibrating
+    at the deployment prior (*C. neoformans*, *E. coli* IC50, *P. megaterium*, *S. pyogenes*,
+    *E. coli* MBC); 6 are prevalence-limited and recoverable by no threshold (127-324 positives,
+    0.24-0.60% prevalence); the remaining 12 already track their own PR-AUC ceiling (precision
+    0.073-0.477, two within range of the general classifier's own 0.607) -- the 23 are not
+    uniformly bad, but were withdrawn as one decision rather than a model-by-model judgment call.
+    Full table removed from `paper/manuscript_nar.tex` (`tab:models`, formerly Table 3) and
+    `paper/README.md` (§3.9); both now narrate training-and-withdrawal instead, verified against
+    the same `flaml.dataset.json` artifacts the removed table was built from. See the
+    `prior-shift-mis-thresholding` and `served-models-is-19-not-29` memory notes for the
+    worked numbers.
+  - **Not yet done.** The 10:1 undersampling cap costs the rarest endpoints the most (per-positive
+    cap, so *E. cloacae* MIC loses 38.8x its available training rows against *E. coli* MIC's
+    1.7x), and the concrete path back to service for the 5 mis-thresholded endpoints is
+    recalibrating at the deployment prior rather than the training prior -- not attempted this
+    session.
 
 ## Known environment quirk (not a code bug)
 
@@ -3078,3 +3143,35 @@ resolution first. The workaround is not complete — a single test file run in i
 (`pytest tests/test_x.py` alone) can still hit it, non-deterministically, even on an unmodified
 file. The full suite (`pytest tests/`) has been reliable every time it was run. Prefer running the
 whole suite over isolating one file when this environment is acting up.
+
+## Human curation is staged outside the release database
+
+The review interface (`sample/curation_review.py`, mounted at `/admin/curation`) writes to
+`data/curation.db`, not to `data/sample.db`. A correction changes nothing a visitor or a download
+can see until somebody presses Commit, which applies the staged values to `peptides`/`activities`
+and then rebuilds the serialized archive and the Zenodo dump.
+
+Three things decided this shape.
+
+**The pipeline drops its own tables.** Step 44 rebuilds `peptides` and `activities` from the CSVs
+on every run. A correction written straight into those tables is gone at the next rebuild, with
+nothing in the log to explain it — the failure mode `peptide_overrides` was built to avoid. Keeping
+the review in a separate file means the rebuild cannot take it: committing again reapplies it.
+
+**A review in progress is not a release.** Half a review pass is work, not data. Staging it means
+an abandoned pass costs nothing and the release on disk always matches the last thing somebody
+deliberately committed.
+
+**History has to survive editing.** `peptide_overrides` keeps one row per `(entry_id, field)` and
+upserts, so it can hold a value but cannot say who changed it, from what, or let anyone put it
+back. The review store is append-only instead: an edit records both sides, an undo is an event
+pointing at the one it reverses, and the current value is whatever the latest non-undone edit
+says. Undoing an undo therefore redoes the change, and nothing is ever rewritten in place.
+
+Two consequences worth knowing. An undo is deliberately *not* counted as a verification — undoing
+a review has to remove the tick, not transfer it to whoever undid it. And attribution is published
+into the release database as `curation_reviews` at commit time, because the public page and the
+Zenodo archive have to carry who checked what without a staging file in sight.
+
+Scope is the extracted records only: the ~50,744 peptides imported from precursor databases carry
+those databases' own curation, and there is no source document here to check them against.

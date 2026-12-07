@@ -41,6 +41,7 @@ services:
     environment:
       SAMPLE_BROKER_URL: redis://redis:6379/0
       SAMPLE_RESULT_BACKEND: redis://redis:6379/1
+      SAMPLE_CACHE_REDIS_URL: redis://redis:6379/2
       SAMPLE_PREDICTIONS_DB: /app/data/predictions.db
       SAMPLE_MODEL_DIR: /app/data/sample_final_release/models
       # Transformer weights land here rather than in the image, so `web` and `worker` share one
@@ -69,6 +70,7 @@ services:
     environment:
       SAMPLE_BROKER_URL: redis://redis:6379/0
       SAMPLE_RESULT_BACKEND: redis://redis:6379/1
+      SAMPLE_CACHE_REDIS_URL: redis://redis:6379/2
       SAMPLE_PREDICTIONS_DB: /app/data/predictions.db
       SAMPLE_MODEL_DIR: /app/data/sample_final_release/models
       HF_HOME: /app/data/huggingface

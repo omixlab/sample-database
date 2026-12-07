@@ -1193,6 +1193,45 @@ def infer_activity_group(target_organism: str = "", activity_type: str = "", is_
     return "other"
 
 
+def reconcile_activity_group(extracted_group: Optional[str], target_organism: str = "",
+                             activity_type: str = "") -> Optional[str]:
+    """
+    Corrects an LLM-extraction's own `target_group` guess against :func:`infer_activity_group`,
+    without ever trusting either source blindly.
+
+    The per-activity JSON contract (``sample/extractor.py``'s LLM extraction path) lets the model
+    write its own `target_group`, and :mod:`sample.serialize` used to store that value verbatim
+    for every literature/patent-derived activity -- the one ingestion path, unlike the DBAASP one
+    beside it, that never deferred to the deterministic classifier at all. Measured directly
+    against the shipped database (2026-11-27): 11,729 of 204,370 stored activities were "other"
+    purely because of that gap, including plain *Escherichia coli* MICs -- a case
+    :func:`infer_activity_group` resolves correctly and unambiguously on its own.
+
+    The two sources are not symmetric, so this never simply prefers one over the other:
+
+    - A **vague or missing** `extracted_group` (``None``/``""``/``"other"``) is replaced by
+      :func:`infer_activity_group`'s own answer whenever that answer is not itself ``"other"`` --
+      upgrading "we don't know" to "we can tell from the organism/metric", never downgrading it.
+    - A **specific** `extracted_group` (anything but "other") is always kept as-is, even when
+      :func:`infer_activity_group` cannot corroborate it (returns ``"other"``) -- the LLM may
+      have read the surrounding sentence, which this function has no access to, so overwriting a
+      specific answer with a worse one would be a confident regression, not a correction.
+
+    :param extracted_group: The raw `target_group` an extraction wrote, or ``None``.
+    :param target_organism: The activity's own target organism or cell line, if known.
+    :param activity_type: The activity's own metric name (``"MIC"``, ``"IC50"``, ...), if known.
+    :returns: The group to actually store -- `extracted_group` unchanged, `infer_activity_group`'s
+        answer, or ``None`` when nothing at all was available to decide from.
+    """
+    is_vague = not extracted_group or str(extracted_group).strip().lower() == "other"
+    if not is_vague:
+        return extracted_group
+    if not target_organism and not activity_type:
+        return extracted_group
+    inferred = infer_activity_group(target_organism, activity_type)
+    return inferred if inferred != "other" else extracted_group
+
+
 @functools.lru_cache(maxsize=None)
 def get_dictionary_words() -> Set[str]:
     """

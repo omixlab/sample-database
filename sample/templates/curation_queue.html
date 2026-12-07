@@ -1,0 +1,123 @@
+{% extends "curation_base.html" %}
+{% block content %}
+<div class="row g-3 mb-4">
+    <div class="col-12">
+        <h1 class="h4 fw-bold mb-1">Review queue</h1>
+        <p class="text-muted small mb-0">
+            Only records sAMPle extracted from literature and patents are reviewed here. The
+            {{ "{:,}".format(stats.reviewable) }} peptides below came out of text mining; the
+            peptides imported from precursor databases carry those databases' own curation and
+            are out of scope.
+        </p>
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    {% for label, value, hint in [
+        ("Reviewable", stats.reviewable, "extracted peptides"),
+        ("Touched", stats.reviewed, "have at least one event"),
+        ("Remaining", stats.remaining, "nobody has looked at"),
+        ("Corrections", stats.edits, "values changed"),
+        ("Notes", stats.notes, "shown on the public page"),
+        ("Reverted", stats.undos, "undone changes")] %}
+    <div class="col-6 col-md-2">
+        <div class="card h-100 p-3">
+            <div class="small text-muted text-uppercase fw-bold" style="font-size:.68rem;">{{ label }}</div>
+            <div class="fs-4 fw-bold">{{ "{:,}".format(value) }}</div>
+            <div class="small text-muted" style="font-size:.72rem;">{{ hint }}</div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+<div class="card p-3 mb-4">
+    <form method="get" action="/admin/curation" class="row g-2 align-items-end">
+        <div class="col-md-6">
+            <label class="form-label small text-muted mb-1">Find a record</label>
+            <input class="form-control form-control-sm" name="q" value="{{ query }}"
+                   placeholder="Entry id, sequence or peptide name">
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small text-muted mb-1">Show</label>
+            <select name="status" class="form-select form-select-sm">
+                <option value="pending" {% if status == 'pending' %}selected{% endif %}>Not yet reviewed</option>
+                <option value="reviewed" {% if status == 'reviewed' %}selected{% endif %}>Reviewed</option>
+                <option value="edited" {% if status == 'edited' %}selected{% endif %}>Corrected</option>
+                <option value="all" {% if status == 'all' %}selected{% endif %}>All reviewable</option>
+            </select>
+        </div>
+        <div class="col-md-3">
+            <button class="btn btn-gradient btn-sm w-100" type="submit">Apply</button>
+        </div>
+    </form>
+</div>
+
+<div class="card p-3">
+    <div class="d-flex justify-content-between align-items-baseline mb-2">
+        <h2 class="h6 fw-bold mb-0">{{ "{:,}".format(total) }} record{{ "" if total == 1 else "s" }}</h2>
+        {% if total %}
+        <span class="small text-muted">
+            Showing {{ "{:,}".format((page - 1) * per_page + 1) }}&ndash;{{ "{:,}".format([page * per_page, total]|min) }}
+        </span>
+        {% endif %}
+    </div>
+    <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>Entry</th>
+                    <th>Sequence</th>
+                    <th class="text-end">Activities</th>
+                    <th>Reviewed by</th>
+                    <th>When</th>
+                    <th class="text-end">Edits</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                <tr>
+                    <td class="fw-semibold">{{ row.entry_id }}</td>
+                    <td class="font-monospace small text-truncate" style="max-width:260px;" title="{{ row.sequence }}">{{ row.sequence }}</td>
+                    <td class="text-end">{{ "{:,}".format(row.n_activities) }}</td>
+                    <td class="small">
+                        {% if row.reviewers %}
+                        <span class="text-success" title="Reviewed by {{ row.reviewers|join(', ') }}">&#10004;</span>
+                        {{ row.reviewers|join(", ") }}
+                        {% else %}<span class="text-muted">&mdash;</span>{% endif %}
+                    </td>
+                    <td class="small text-muted">{{ row.last_reviewed_at or "—" }}</td>
+                    <td class="text-end small">{{ row.n_edits or "" }}</td>
+                    <td class="text-end">
+                        <a class="btn btn-sm btn-outline-primary" href="/admin/curation/record/{{ row.entry_id }}">Review</a>
+                    </td>
+                </tr>
+                {% endfor %}
+                {% if not rows %}
+                <tr><td colspan="7" class="text-center py-4 text-muted">Nothing matches that filter.</td></tr>
+                {% endif %}
+            </tbody>
+        </table>
+    </div>
+
+    {% if pages > 1 %}
+    {% set lo = [1, page - 2]|max %}{% set hi = [pages, page + 2]|min %}
+    <nav class="mt-2">
+        <ul class="pagination pagination-sm justify-content-center mb-0 flex-wrap">
+            <li class="page-item {% if page == 1 %}disabled{% endif %}">
+                <a class="page-link" href="/admin/curation?status={{ status }}&q={{ query }}&page={{ page - 1 }}">Previous</a>
+            </li>
+            {% for p in range(lo, hi + 1) %}
+            <li class="page-item {% if p == page %}active{% endif %}">
+                <a class="page-link" href="/admin/curation?status={{ status }}&q={{ query }}&page={{ p }}">{{ p }}</a>
+            </li>
+            {% endfor %}
+            <li class="page-item {% if page == pages %}disabled{% endif %}">
+                <a class="page-link" href="/admin/curation?status={{ status }}&q={{ query }}&page={{ page + 1 }}">Next</a>
+            </li>
+        </ul>
+        <p class="text-center text-muted small mt-2 mb-0">Page {{ "{:,}".format(page) }} of {{ "{:,}".format(pages) }}</p>
+    </nav>
+    {% endif %}
+</div>
+{% endblock %}

@@ -136,6 +136,7 @@ def predict_peptides(self: Any, job_id: str, model_id: str,
                     "predicted_label": result.get("predicted_label"),
                     "value": result.get("value"),
                     "in_domain": result.get("in_domain"),
+                    "details": result.get("details"),
                     "error": None,
                 })
 

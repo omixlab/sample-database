@@ -1,0 +1,1 @@
+Does the following document text relate to antimicrobial peptides, peptidomimetics, or testing their biological activity? If it might be relevant or if you are unsure, err on the side of 'YES'. Answer ONLY with 'YES' or 'NO'.

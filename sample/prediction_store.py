@@ -118,6 +118,8 @@ def init_db(db_path: Optional[str] = None) -> str:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(predictions)")}
         if "in_domain" not in columns:
             conn.execute("ALTER TABLE predictions ADD COLUMN in_domain INTEGER")
+        if "details" not in columns:
+            conn.execute("ALTER TABLE predictions ADD COLUMN details TEXT")
         job_cols = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
         if "session_id" not in job_cols:
             conn.execute("ALTER TABLE jobs ADD COLUMN session_id TEXT")
@@ -211,10 +213,15 @@ def save_predictions(job_id: str, rows: Iterable[Dict[str, Any]],
     def _in_domain_int(value: Any) -> Optional[int]:
         return None if value is None else int(bool(value))
 
+    def _details_json(value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        return json.dumps(value) if not isinstance(value, str) else value
+
     payload = [
         (job_id, int(r.get("position", i)), r.get("peptide_name"), str(r.get("sequence", "")),
          r.get("probability"), r.get("predicted_label"), r.get("value"),
-         _in_domain_int(r.get("in_domain")), r.get("error"))
+         _in_domain_int(r.get("in_domain")), r.get("error"), _details_json(r.get("details")))
         for i, r in enumerate(rows)
     ]
     if not payload:
@@ -222,7 +229,8 @@ def save_predictions(job_id: str, rows: Iterable[Dict[str, Any]],
     with _connect(db_path) as conn:
         conn.executemany(
             "INSERT INTO predictions (job_id, position, peptide_name, sequence, probability, "
-            "predicted_label, value, in_domain, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", payload)
+            "predicted_label, value, in_domain, error, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            payload)
         conn.execute("UPDATE jobs SET n_completed = n_completed + ? WHERE job_id = ?",
                      (len(payload), job_id))
     return len(payload)
@@ -255,13 +263,21 @@ def get_predictions(job_id: str, db_path: Optional[str] = None) -> List[Dict[str
     with _connect(db_path) as conn:
         rows = conn.execute(
             "SELECT position, peptide_name, sequence, probability, predicted_label, value, "
-            "in_domain, error FROM predictions WHERE job_id = ? ORDER BY position",
+            "in_domain, error, details FROM predictions WHERE job_id = ? ORDER BY position",
             (job_id,)).fetchall()
     results = [dict(r) for r in rows]
     for result in results:
         # Stored as SQLite's own 0/1/NULL integer; restored to a real tri-state bool/None so a
         # consumer (the API schema, the template) sees the same type predict() produced.
         result["in_domain"] = None if result["in_domain"] is None else bool(result["in_domain"])
+        raw_details = result.get("details")
+        if isinstance(raw_details, str) and raw_details.strip():
+            try:
+                result["details"] = json.loads(raw_details)
+            except (TypeError, ValueError):
+                result["details"] = None
+        elif not raw_details:
+            result["details"] = None
     return results
 
 

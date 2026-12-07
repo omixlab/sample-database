@@ -1,0 +1,350 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <a href="/submit?type=upload_pdf" class="btn btn-outline-secondary btn-sm">&larr; Submit Another PDF</a>
+    <button type="button" class="btn btn-outline-primary btn-sm" id="copyJobLinkBtn">
+        Copy Permanent Status Link
+    </button>
+</div>
+
+<div class="card p-4 mb-4">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+        <div>
+            <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
+                <h1 class="h3 fw-bold mb-0">
+                    PDF Extraction Job <span class="font-monospace text-gradient">{{ job.job_id }}</span>
+                </h1>
+                <span id="jobOverallBadge" class="badge bg-info text-dark">{{ job.pipeline_status }}</span>
+            </div>
+            <p class="small text-muted mb-1">
+                File: <strong>{{ job.filename }}</strong> &middot;
+                Submitted by <strong>{{ job.submitter_name }}</strong> ({{ job.submitter_institution }})
+                on {{ job.created_at|replace('T', ' ') }}
+            </p>
+            <p class="small text-muted mb-1">
+                Reference: {{ job.reference }}
+                {% if job.doi %}
+                &middot; <a href="https://doi.org/{{ job.doi }}" target="_blank" rel="noopener">DOI: {{ job.doi }} &#8599;</a>
+                {% endif %}
+                {% if job.pmid %}
+                &middot; <a href="https://pubmed.ncbi.nlm.nih.gov/{{ job.pmid }}/" target="_blank" rel="noopener">PMID: {{ job.pmid }} &#8599;</a>
+                {% endif %}
+            </p>
+            {# Run metadata: how the extraction was executed, which decides how its results
+               should be read. A cached run reflects the pipeline as it stood when the result
+               was first produced, not necessarily the current one. #}
+            <p class="small text-muted mb-0">
+                Last updated {{ job.updated_at|replace('T', ' ') }} &middot;
+                Cache:
+                {% if job.bypass_cache %}
+                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning">bypassed &mdash; every stage re-run</span>
+                {% else %}
+                    <span class="badge bg-secondary-subtle text-secondary-emphasis border">enabled</span>
+                {% endif %}
+                {% if job.notes %}&middot; Notes: {{ job.notes }}{% endif %}
+            </p>
+        </div>
+        <div class="text-md-end">
+            <div class="small text-muted text-uppercase fw-bold">Current Stage</div>
+            <div id="jobCurrentStage" class="fw-semibold">{{ job.current_stage or job.pipeline_status }}</div>
+        </div>
+    </div>
+
+    <div id="jobErrorBanner" class="alert alert-danger py-2 small mt-3 {{ '' if job.error else 'd-none' }}">
+        {{ job.error or '' }}
+    </div>
+</div>
+
+<!-- Pipeline Stages Timeline -->
+<div class="card p-4 mb-4">
+    <h2 class="h5 fw-bold mb-3">Automated Extraction, Refinement &amp; Enrichment Pipeline</h2>
+    <div id="jobStagesList" class="list-group list-group-flush"></div>
+</div>
+
+<!-- Administrator Response Card -->
+<div class="card p-4 mb-4" id="adminResponseCard">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+        <h2 class="h5 fw-bold mb-0">Administrator Review &amp; Response</h2>
+        <span id="adminStatusBadge" class="badge bg-warning text-dark">{{ job.admin_status }}</span>
+    </div>
+    <div id="adminResponseBody" class="small text-muted">
+        Waiting for administrator review. Bookmark this page to check back once review completes.
+    </div>
+</div>
+
+<!-- Assigned sAMPle Entries & Enrichment Status -->
+<div class="card p-4 mb-4 d-none" id="outcomesCard">
+    <h2 class="h5 fw-bold mb-2">Published sAMPle Entries &amp; Computed Metadata</h2>
+    <p class="small text-muted mb-3">
+        Shows whether each approved sequence was merged into an already-available sAMPle record or assigned a
+        new <code>SAMPLE</code> entry identifier, together with computed descriptors, 3D structure, and Pfam/family assignment.
+    </p>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>sAMPle Entry</th>
+                    <th>Assignment</th>
+                    <th>Sequence / Name</th>
+                    <th>Activities Added</th>
+                    <th>Descriptors</th>
+                    <th>3D Structure</th>
+                    <th>Domains &amp; Family</th>
+                </tr>
+            </thead>
+            <tbody id="outcomesBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Extracted Candidate Preview -->
+<div class="card p-4" id="extractedPreviewCard">
+    <h2 class="h5 fw-bold mb-2">Extracted &amp; Refined Candidates</h2>
+    <p class="small text-muted mb-3" id="extractedSummaryText"></p>
+    <div id="extractedList" class="small"></div>
+</div>
+
+<script id="initialJobData" type="application/json">{{ job | tojson }}</script>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const jobId = {{ job.job_id | tojson }};
+    const copyBtn = document.getElementById("copyJobLinkBtn");
+    copyBtn.addEventListener("click", async () => {
+        try {
+            await navigator.clipboard.writeText(window.location.href);
+            copyBtn.textContent = "Link Copied!";
+            setTimeout(() => { copyBtn.textContent = "Copy Permanent Status Link"; }, 2000);
+        } catch (_) {}
+    });
+
+    function stageBadge(status) {
+        if (status === "done") return '<span class="badge bg-success">done</span>';
+        if (status === "running") return '<span class="badge bg-primary">running</span>';
+        if (status === "skipped") return '<span class="badge bg-secondary">skipped</span>';
+        if (status === "failed") return '<span class="badge bg-danger">failed</span>';
+        return '<span class="badge bg-secondary-subtle text-secondary-emphasis border">pending</span>';
+    }
+
+    function escapeHtml(s) {
+        return String(s || "").replace(/[&<>"']/g, (m) => (
+            {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[m]
+        ));
+    }
+
+    function renderJob(data) {
+        const overall = document.getElementById("jobOverallBadge");
+        const stageEl = document.getElementById("jobCurrentStage");
+        const errEl = document.getElementById("jobErrorBanner");
+        stageEl.textContent = data.current_stage || data.pipeline_status;
+
+        if (data.admin_status === "completed") {
+            overall.className = "badge bg-success";
+            overall.textContent = "Completed";
+        } else if (data.admin_status === "rejected") {
+            overall.className = "badge bg-danger";
+            overall.textContent = "Declined by Admin";
+        } else if (data.admin_status === "enriching") {
+            overall.className = "badge bg-primary";
+            overall.textContent = "Enriching Approved Entries";
+        } else if (data.pipeline_status === "failed") {
+            overall.className = "badge bg-danger";
+            overall.textContent = "Pipeline Failed";
+        } else if (data.pipeline_status === "awaiting_admin") {
+            overall.className = "badge bg-warning text-dark";
+            overall.textContent = "Awaiting Admin Review";
+        } else {
+            overall.className = "badge bg-info text-dark";
+            overall.textContent = data.pipeline_status;
+        }
+
+        if (data.error) {
+            errEl.textContent = data.error;
+            errEl.classList.remove("d-none");
+        } else {
+            errEl.classList.add("d-none");
+        }
+
+        // Stages list
+        const stagesList = document.getElementById("jobStagesList");
+        stagesList.innerHTML = (data.stages || []).map((st) => `
+            <div class="list-group-item bg-transparent d-flex justify-content-between align-items-start gap-2 px-0">
+                <div>
+                    <div class="fw-semibold small">${escapeHtml(st.label || st.stage)}</div>
+                    <div class="text-muted small">${escapeHtml(st.detail || "")}</div>
+                </div>
+                <div>${stageBadge(st.status)}</div>
+            </div>
+        `).join("");
+
+        // Admin response
+        const adminBadge = document.getElementById("adminStatusBadge");
+        const adminBody = document.getElementById("adminResponseBody");
+        if (data.admin_status === "pending") {
+            adminBadge.className = "badge bg-warning text-dark";
+            adminBadge.textContent = "Pending Admin Review";
+            adminBody.innerHTML = "Your PDF extraction is queued for administrator review. Bookmark this URL to view the decision and assigned sAMPle entry IDs.";
+        } else if (data.admin_status === "rejected") {
+            adminBadge.className = "badge bg-danger";
+            adminBadge.textContent = "Declined";
+            adminBody.innerHTML = `<div class="alert alert-danger py-2 mb-0"><strong>Administrator response:</strong> ${escapeHtml(data.admin_response || "Declined.")}${data.reviewed_at ? `<div class="small mt-1 opacity-75">Reviewed on ${escapeHtml(data.reviewed_at.replace("T", " "))}</div>` : ""}</div>`;
+        } else {
+            adminBadge.className = data.admin_status === "completed" ? "badge bg-success" : "badge bg-primary";
+            adminBadge.textContent = data.admin_status === "completed" ? "Approved & Enriched" : "Approved (Computing Metadata...)";
+            adminBody.innerHTML = `<div class="alert alert-success py-2 mb-0"><strong>Administrator response:</strong> ${escapeHtml(data.admin_response || "Approved.")}${data.reviewed_at ? `<div class="small mt-1 opacity-75">Reviewed on ${escapeHtml(data.reviewed_at.replace("T", " "))}</div>` : ""}</div>`;
+        }
+
+        // Outcomes
+        const outcomesCard = document.getElementById("outcomesCard");
+        const outcomesBody = document.getElementById("outcomesBody");
+        const outcomes = data.outcomes || [];
+        if (outcomes.length) {
+            outcomesCard.classList.remove("d-none");
+            outcomesBody.innerHTML = outcomes.map((o) => {
+                const isNew = o.disposition === "new_entry";
+                const dispBadge = isNew
+                    ? '<span class="badge bg-success">Assigned New Entry</span>'
+                    : '<span class="badge bg-info text-dark">Added to Existing Entry</span>';
+                const enr = o.enrichment || {};
+                return `
+                    <tr>
+                        <td><a href="/search/peptide/${encodeURIComponent(o.entry_id)}" target="_blank" class="font-monospace fw-bold">${escapeHtml(o.entry_id)} &#8599;</a></td>
+                        <td>${dispBadge}</td>
+                        <td>
+                            <div class="font-monospace small">${escapeHtml(o.sequence)}</div>
+                            ${o.peptide_name ? `<div class="small text-muted">${escapeHtml(o.peptide_name)}</div>` : ""}
+                        </td>
+                        <td class="font-monospace">${o.activities_added || 0}</td>
+                        <td class="small">${escapeHtml(enr.descriptors || "—")}</td>
+                        <td class="small">${escapeHtml(enr.structure || "—")}</td>
+                        <td class="small">${escapeHtml(enr.domains_family || "—")}</td>
+                    </tr>
+                `;
+            }).join("");
+        } else {
+            outcomesCard.classList.add("d-none");
+        }
+
+        // Extracted candidates preview
+        const extracted = data.extracted || [];
+
+        // Corpus-level summary: what the run actually recovered, not just how many peptides.
+        const allActs = extracted.flatMap((c) => c.biological_activities || []);
+        const distinct = (vals) => [...new Set(vals.filter((v) => v))].sort();
+        const targets = distinct(allActs.map((a) => (a.target_organism || "").trim()));
+        const metrics = distinct(allActs.map((a) => (a.activity_type || "").trim()));
+        const units = distinct(allActs.map((a) => (a.activity_unit || "").trim()));
+        const matched = extracted.filter((c) => c.matched_entry_id).length;
+
+        let summary;
+        if (extracted.length) {
+            const bits = [
+                `${extracted.length} peptide candidate(s)`,
+                `${allActs.length} activity measurement(s)`,
+                `${targets.length} distinct target(s)`,
+                `${metrics.length} assay type(s)`,
+            ];
+            summary = bits.join(" \u00b7 ")
+                + `. ${matched} already in sAMPle, ${extracted.length - matched} novel.`
+                + (units.length ? ` Units reported: ${units.join(", ")}.` : "");
+        } else {
+            summary = data.pipeline_status === "awaiting_admin"
+                ? "No peptide sequences were automatically extracted; administrators can still inspect the uploaded PDF."
+                : "Extraction in progress...";
+        }
+        document.getElementById("extractedSummaryText").textContent = summary;
+
+        document.getElementById("extractedList").innerHTML = extracted.map((c) => {
+            const matchBadge = c.matched_entry_id
+                ? `<span class="badge bg-info-subtle text-info-emphasis border border-info ms-2">Matches existing ${escapeHtml(c.matched_entry_id)}</span>`
+                : `<span class="badge bg-success-subtle text-success-emphasis border border-success ms-2">Novel candidate</span>`;
+            const acts = c.biological_activities || [];
+            const seq = c.peptide_sequence || "";
+            const lenBadge = seq
+                ? `<span class="badge bg-secondary-subtle text-secondary-emphasis border ms-2">${seq.length} aa</span>`
+                : "";
+            const sourceLine = c.source_organism
+                ? `<div class="small text-muted mt-1">Source organism: <span class="fst-italic">${escapeHtml(c.source_organism)}</span></div>`
+                : "";
+
+            // The measurements are the point of the extraction, so show them rather than a count.
+            // A blank cell means that field was not recoverable from the document, which is a
+            // reviewable fact; it is rendered as a dash rather than silently omitted.
+            const cell = (v) => escapeHtml(String(v === undefined || v === null || v === "" ? "\u2014" : v));
+            const rows = acts.map((a) => {
+                const value = (a.value_lower !== undefined && a.value_lower !== null && a.value_lower !== "")
+                    ? a.value_lower
+                    : (a.value !== undefined && a.value !== null ? a.value : "");
+                const unit = a.activity_unit || a.unit || "";
+                const amount = (value === "" ? "\u2014" : `${escapeHtml(String(value))} ${escapeHtml(String(unit))}`.trim());
+                const refParts = [];
+                if (a.doi) refParts.push(`<a href="https://doi.org/${encodeURIComponent(a.doi)}" target="_blank" rel="noopener" class="badge bg-primary-subtle text-primary-emphasis text-decoration-none">DOI &#8599;</a>`);
+                if (a.pmid) refParts.push(`<a href="https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(a.pmid)}/" target="_blank" rel="noopener" class="badge bg-primary-subtle text-primary-emphasis text-decoration-none">PMID ${escapeHtml(a.pmid)} &#8599;</a>`);
+                const refCell = refParts.length ? refParts.join(" ") : (a.reference ? escapeHtml(a.reference) : "\u2014");
+                return `<tr>
+                    <td class="fst-italic">${cell(a.target_organism)}</td>
+                    <td>${cell(a.activity_type)}</td>
+                    <td class="text-nowrap">${amount}</td>
+                    <td class="text-muted">${cell(a.mechanism_of_action)}</td>
+                    <td>${refCell}</td>
+                </tr>`;
+            }).join("");
+
+            const table = acts.length
+                ? `<div class="table-responsive mt-2">
+                     <table class="table table-sm align-middle mb-0">
+                       <thead><tr class="small text-uppercase text-muted">
+                         <th scope="col">Target</th><th scope="col">Assay</th>
+                         <th scope="col">Reported value</th><th scope="col">Mechanism</th><th scope="col">Reference</th>
+                       </tr></thead>
+                       <tbody class="small">${rows}</tbody>
+                     </table>
+                   </div>`
+                : `<div class="small text-muted mt-1">No activity measurement was recovered for this candidate.</div>`;
+
+            return `<div class="border rounded p-3 mb-3">
+                <div>
+                    <span class="font-monospace fw-bold text-break">${escapeHtml(seq || "(name only)")}</span>
+                    ${c.peptide_name ? `<span class="ms-2 text-muted">${escapeHtml(c.peptide_name)}</span>` : ""}
+                    ${lenBadge}
+                    ${matchBadge}
+                    <span class="ms-2 text-muted small">${acts.length} measurement${acts.length === 1 ? "" : "s"}</span>
+                </div>
+                ${sourceLine}
+                ${table}
+            </div>`;
+        }).join("");
+    }
+
+    const initial = JSON.parse(document.getElementById("initialJobData").textContent);
+    renderJob(initial);
+
+    function shouldPoll(data) {
+        return (
+            data.pipeline_status === "queued"
+            || data.pipeline_status === "running"
+            || data.admin_status === "enriching"
+            || data.enrichment_status === "running"
+        );
+    }
+
+    let timer = null;
+    async function poll() {
+        try {
+            const resp = await fetch(`/submissions/job/${encodeURIComponent(jobId)}/status`);
+            if (!resp.ok) return;
+            const data = await resp.json();
+            renderJob(data);
+            if (!shouldPoll(data) && timer) {
+                clearInterval(timer);
+                timer = null;
+            }
+        } catch (_) {}
+    }
+
+    if (shouldPoll(initial)) {
+        timer = setInterval(poll, 2500);
+    }
+});
+</script>
+{% endblock %}

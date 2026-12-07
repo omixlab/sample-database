@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8 col-lg-6">
+        <div class="card p-4 mt-3">
+            <h1 class="h3 fw-bold mb-1"><span class="text-gradient">Register Contributor Account</span></h1>
+            <p class="text-muted small mb-4">
+                Create an account to submit newly characterized peptides, experimental bioactivities,
+                or primary research PDFs to sAMPle. After registering, you must
+                <strong>activate your account by clicking the verification link sent to your email</strong>.
+            </p>
+
+            {% if registered %}
+            <div class="alert alert-success" role="status">
+                <strong>Registration received!</strong> Your account <code>{{ registered }}</code> has been created.
+                {% if activation_sent %}
+                We have sent an <strong>activation link to your email address</strong>. Please open it
+                within 24 hours to activate your account before signing in.
+                {% else %}
+                Please activate your account via the verification email (or await administrator approval)
+                before signing in.
+                {% endif %}
+                <div class="mt-2">
+                    <a href="/login" class="btn btn-sm btn-outline-success">Go to Sign In</a>
+                    <a href="/" class="btn btn-sm btn-outline-secondary ms-1">Back to Home</a>
+                </div>
+            </div>
+            {% endif %}
+
+            {% if error %}
+            <div class="alert alert-danger" role="alert">{{ error }}</div>
+            {% endif %}
+
+            {% if not registered %}
+            <form method="post" action="/register">
+                <div class="d-none" aria-hidden="true">
+                    <label for="regWebsite">Website</label>
+                    <input type="text" id="regWebsite" name="website" tabindex="-1" autocomplete="off">
+                </div>
+
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label for="regUsername" class="form-label small text-muted text-uppercase fw-bold">
+                            Username <span class="text-danger">*</span>
+                        </label>
+                        <input class="form-control" id="regUsername" name="username"
+                               value="{{ form_data.username if form_data else '' }}"
+                               minlength="3" maxlength="64" autocomplete="username" required
+                               placeholder="e.g. ana.silva">
+                        <div class="form-text">3–64 lowercase letters, digits, <code>.</code>, <code>_</code> or <code>-</code>.</div>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="regEmail" class="form-label small text-muted text-uppercase fw-bold">
+                            Institutional Email <span class="text-danger">*</span>
+                        </label>
+                        <input class="form-control" id="regEmail" name="email" type="email"
+                               value="{{ form_data.email if form_data else '' }}"
+                               maxlength="255" autocomplete="email" required
+                               placeholder="researcher@university.edu">
+                    </div>
+                    <div class="col-md-6">
+                        <label for="regFullName" class="form-label small text-muted text-uppercase fw-bold">
+                            Full Name <span class="text-danger">*</span>
+                        </label>
+                        <input class="form-control" id="regFullName" name="full_name"
+                               value="{{ form_data.full_name if form_data else '' }}"
+                               maxlength="128" autocomplete="name" required
+                               placeholder="e.g. Dr. Ana Silva">
+                    </div>
+                    <div class="col-md-6">
+                        <label for="regInstitution" class="form-label small text-muted text-uppercase fw-bold">
+                            Institution / Affiliation <span class="text-danger">*</span>
+                        </label>
+                        <input class="form-control" id="regInstitution" name="institution"
+                               value="{{ form_data.institution if form_data else '' }}"
+                               maxlength="255" autocomplete="organization" required
+                               placeholder="e.g. Federal University of Pelotas">
+                    </div>
+                    <div class="col-md-6">
+                        <label for="regPassword" class="form-label small text-muted text-uppercase fw-bold">
+                            Password <span class="text-danger">*</span>
+                        </label>
+                        <input class="form-control" id="regPassword" name="password" type="password"
+                               minlength="{{ min_password_length }}" autocomplete="new-password" required>
+                        <div class="form-text">At least {{ min_password_length }} characters.</div>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="regConfirmPassword" class="form-label small text-muted text-uppercase fw-bold">
+                            Confirm Password <span class="text-danger">*</span>
+                        </label>
+                        <input class="form-control" id="regConfirmPassword" name="confirm_password"
+                               type="password" minlength="{{ min_password_length }}" autocomplete="new-password" required>
+                    </div>
+                    <div class="col-12">
+                        <label for="regInterest" class="form-label small text-muted text-uppercase fw-bold">
+                            Research Focus / Note for Administrators (optional)
+                        </label>
+                        <textarea class="form-control" id="regInterest" name="research_interest" rows="2"
+                                  placeholder="Briefly describe your AMP research group or the datasets you plan to contribute...">{{ form_data.research_interest if form_data else '' }}</textarea>
+                    </div>
+                </div>
+
+                <div class="my-4">
+                    {% if turnstile_site_key %}
+                    <label class="form-label small text-muted text-uppercase fw-bold d-block">
+                        Human Verification <span class="text-danger">*</span>
+                    </label>
+                    <div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}"></div>
+                    {% elif not turnstile_bypassed %}
+                    <div class="alert alert-secondary py-2 small mb-0">
+                        <strong>Verification required:</strong> Registration is currently disabled because
+                        <code>CLOUDFLARE_TURNSTILE_KEY</code> / <code>CLOUDFLARE_TURNSTILE_SECRET</code> are not configured on this server.
+                    </div>
+                    {% endif %}
+                </div>
+
+                <button type="submit" class="btn btn-gradient w-100">Request Contributor Account</button>
+            </form>
+
+            <hr class="my-4">
+            <p class="small text-muted text-center mb-0">
+                Already have an approved account? <a href="/login">Sign in here</a>.
+            </p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% if turnstile_site_key and not registered %}
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+{% endif %}
+{% endblock %}

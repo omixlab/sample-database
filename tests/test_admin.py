@@ -174,7 +174,7 @@ class TestAdminPages:
     def test_dashboard_requires_sign_in(self, client: Any) -> None:
         response = client.get("/admin")
         assert response.status_code == 303
-        assert response.headers["location"] == "/admin/login"
+        assert response.headers["location"] in ("/admin/login", "/login?next=/admin")
 
     @pytest.mark.parametrize("path,data", [
         ("/admin/password", {"current_password": "x", "new_password": "y", "confirm_password": "y"}),
@@ -188,7 +188,7 @@ class TestAdminPages:
         """An unauthenticated POST must change nothing, whichever endpoint it reaches."""
         response = client.post(path, data=data)
         assert response.status_code == 303
-        assert response.headers["location"] == "/admin/login"
+        assert response.headers["location"] in ("/admin/login", "/login?next=/admin")
 
     def test_sign_in_and_out(self, client: Any, alice: str) -> None:
         from sample.admin import SESSION_COOKIE

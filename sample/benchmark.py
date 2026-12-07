@@ -212,6 +212,8 @@ def reference_tools_for(model_id: str) -> List[ReferenceTool]:
         empty when no external tool covers the model's task. A task can have more than one (e.g.
         antibacterial has both Macrel and AMPlify).
     """
+    if model_id.startswith("knn/"):
+        return []
     segments = {s.lower() for s in model_id.split("/")}
     # Every registered tool is a binary classifier (AMP/not, anticancer/not, hemolytic/not) with
     # nothing to compare against a REGRESSION target (predicting a continuous MIC/IC50) -- matching
@@ -241,13 +243,17 @@ def binary_metrics(y_true: Sequence[float], y_score: Sequence[float],
     :param y_true: True 0/1 labels.
     :param y_score: Continuous scores (probability-like), higher = more positive.
     :param threshold: Score at or above which a prediction is called positive.
-    :returns: ``roc_auc``, ``average_precision``, ``accuracy``, ``precision``, ``recall``, ``f1``,
-        ``mcc``, plus ``n``, ``n_positives`` and the ``threshold`` used. ROC-AUC / average precision
-        are ``None`` when the holdout has only one class (undefined, not zero).
+    :returns: ``roc_auc``, ``average_precision``, ``accuracy``, ``precision``, ``recall``,
+        ``specificity``, ``f1``, ``mcc``, ``brier``, plus ``n``, ``n_positives`` and the
+        ``threshold`` used. ROC-AUC / average precision are ``None`` when the holdout has only one
+        class (undefined, not zero). ``specificity`` and ``brier`` are here because
+        :func:`~sample.ml_models._bootstrap_ci` reports a 95% interval for both: without them the
+        report carried an interval around a point estimate it never recorded.
     """
     import numpy as np
-    from sklearn.metrics import (accuracy_score, average_precision_score, f1_score,
-                                  matthews_corrcoef, precision_score, recall_score, roc_auc_score)
+    from sklearn.metrics import (accuracy_score, average_precision_score, brier_score_loss,
+                                  f1_score, matthews_corrcoef, precision_score, recall_score,
+                                  roc_auc_score)
 
     y_true_arr = np.asarray(y_true, dtype=float)
     y_score_arr = np.asarray(y_score, dtype=float)
@@ -264,8 +270,14 @@ def binary_metrics(y_true: Sequence[float], y_score: Sequence[float],
         "accuracy": float(accuracy_score(y_true_arr, y_pred)),
         "precision": float(precision_score(y_true_arr, y_pred, zero_division=0)),
         "recall": float(recall_score(y_true_arr, y_pred, zero_division=0)),
+        # Recall of the NEGATIVE class, which is what precision/recall alone cannot show: a tool
+        # that calls most of the library positive scores well on recall and badly here.
+        "specificity": float(recall_score(y_true_arr, y_pred, pos_label=0, zero_division=0)),
         "f1": float(f1_score(y_true_arr, y_pred, zero_division=0)),
         "mcc": float(matthews_corrcoef(y_true_arr, y_pred)) if both_classes else 0.0,
+        # Scores from an external tool are probability-like but not necessarily calibrated, so
+        # clip rather than assume the [0, 1] domain brier_score_loss requires.
+        "brier": float(brier_score_loss(y_true_arr, np.clip(y_score_arr, 0.0, 1.0))),
     }
 
 
@@ -431,7 +443,8 @@ def compare(y_true: Sequence[float], model_scores: Sequence[float],
     ref_ci95 = _bootstrap_ci(y_arr, np.asarray(ref_scores, dtype=float), is_regression=False,
                              threshold=threshold)
     delta: Dict[str, Optional[float]] = {}
-    for metric in ("roc_auc", "average_precision", "accuracy", "precision", "recall", "f1", "mcc"):
+    for metric in ("roc_auc", "average_precision", "accuracy", "precision", "recall",
+                   "specificity", "f1", "mcc", "brier"):
         a, b = model_metrics.get(metric), ref_metrics.get(metric)
         delta[metric] = (float(a) - float(b)) if (a is not None and b is not None) else None
     return {"n": model_metrics["n"], "model": model_metrics, "model_ci95": model_ci95,
@@ -827,7 +840,11 @@ def benchmark_all(model_dir: Optional[str] = None,
     """
     from sample.model_registry import list_models
 
-    candidates = [m["model_id"] for m in list_models(model_dir) if reference_tools_for(m["model_id"])]
+    candidates = [
+        m["model_id"]
+        for m in list_models(model_dir)
+        if m.get("engine") != "esm2_knn" and reference_tools_for(m["model_id"])
+    ]
     logger.info(f"Benchmarking {len(candidates)} model(s) with a registered reference tool.")
 
     from tqdm import tqdm

@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block content %}
+<!-- About Platform Header Card -->
+<div class="card p-4 mb-4">
+    <div class="row align-items-center g-4">
+        <div class="col-lg-8">
+            <h1 class="display-6 fw-bold mb-2"><span class="text-gradient">About sAMPle</span></h1>
+            <p class="lead text-muted mb-3">
+                Standardized Antimicrobial Peptide Discovery Platform &bull; An open-access computational biology framework integrating literature extraction, expert curation, molecular modeling, and predictive machine learning.
+            </p>
+            <div class="d-flex flex-wrap gap-2">
+                <a href="https://zenodo.org/records/24507386" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-2 shadow-sm">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor" viewBox="0 0 16 16">
+                        <path d="M4.5 11.5A.5.5 0 0 1 5 11h6a.5.5 0 0 1 0 1H5a.5.5 0 0 1-.5-.5zm-2-4A.5.5 0 0 1 3 7h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5zm-2-4A.5.5 0 0 1 1 3h14a.5.5 0 0 1 0 1H1a.5.5 0 0 1-.5-.5z"/>
+                    </svg>
+                    <span>Zenodo Archive</span>
+                    <span class="small opacity-75">↗</span>
+                </a>
+                <a href="https://github.com/omixlab/sample-database" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-2 shadow-sm">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor" viewBox="0 0 16 16">
+                        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
+                    </svg>
+                    <span>Pipeline Repository</span>
+                    <span class="small opacity-75">↗</span>
+                </a>
+                <a href="https://github.com/omixlab/sample-amp-pred" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-2 shadow-sm">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor" viewBox="0 0 16 16">
+                        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
+                    </svg>
+                    <span>sample-amp-pred CLI</span>
+                    <span class="small opacity-75">↗</span>
+                </a>
+            </div>
+        </div>
+        <div class="col-lg-4 text-lg-end">
+            <div class="p-3 rounded-3 border border-secondary-subtle bg-body-tertiary d-inline-block text-start w-100">
+                <div class="small fw-semibold text-uppercase tracking-wider text-muted mb-2">Platform Highlights</div>
+                <ul class="list-unstyled mb-0 small text-body-secondary">
+                    <li class="mb-1"><span class="text-primary me-2">✓</span> Standardized bioactivity metrics (MIC, MBC, IC50)</li>
+                    <li class="mb-1"><span class="text-primary me-2">✓</span> ESM-2 650M representations &amp; 3D structure predictions</li>
+                    <li class="mb-1"><span class="text-primary me-2">✓</span> Family clustering &amp; HMM profile alignments</li>
+                    <li class="mb-0"><span class="text-primary me-2">✓</span> 100% open-access and FAIR compliant</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Institutional Support & Funding Section (Logos in Light Gray) -->
+<div class="card p-4 mb-4">
+    <div class="mb-4">
+        <h2 class="h4 fw-bold mb-1"><span class="text-gradient">Funding &amp; Institutional Support</span></h2>
+        <p class="text-muted mb-0">
+            The sAMPle project was supported by CNPq (Brazil), CAPES (Brazil), the African Center for Technology Studies (ACTS), the Lacuna Fund, and the Wellcome Trust:
+        </p>
+    </div>
+
+    <div class="row g-3">
+        {% for s in sponsors %}
+        <div class="col-12 col-sm-6 col-lg">
+            <div class="sponsor-card p-3 h-100 d-flex flex-column justify-content-between text-center">
+                <div>
+                    <!-- Light Gray Logo Container -->
+                    <div class="d-flex align-items-center justify-content-center p-3 mb-3 rounded-2 bg-body-tertiary" style="height: 85px;">
+                        <img src="{{ s.logo }}" alt="{{ s.name }}" class="sponsor-logo img-fluid" loading="lazy">
+                    </div>
+                    <h3 class="h6 fw-bold mb-1">{{ s.name }}</h3>
+                    <div class="mb-2">
+                        <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle" style="font-size: 0.7rem;">{{ s.country }}</span>
+                    </div>
+                    <p class="text-muted mb-3" style="font-size: 0.8rem; line-height: 1.4;">{{ s.desc }}</p>
+                </div>
+                <div>
+                    <a href="{{ s.url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary w-100 d-inline-flex align-items-center justify-content-center gap-1" style="font-size: 0.75rem;">
+                        <span>Visit Website</span>
+                        <span class="opacity-75">↗</span>
+                    </a>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+
+<!-- Platform Architecture Pillars -->
+<div class="row g-4 mb-4">
+    <div class="col-md-4">
+        <div class="card p-4 h-100">
+            <div class="d-flex align-items-center gap-2 mb-3">
+                <span class="badge bg-primary-subtle text-primary border border-primary fs-6 p-2">🔬</span>
+                <h3 class="h5 fw-bold mb-0">Curation &amp; Mining</h3>
+            </div>
+            <p class="text-muted small mb-0">
+                Automated literature extraction pipelines powered by specialized LLMs combined with rigorous rule-based validation, expert anomaly checks, and multi-database deduplication across APD, CAMP, DRAMP, dbAMP, and DBAASP.
+            </p>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card p-4 h-100">
+            <div class="d-flex align-items-center gap-2 mb-3">
+                <span class="badge bg-success-subtle text-success border border-success fs-6 p-2">⚡</span>
+                <h3 class="h5 fw-bold mb-0">Machine Learning</h3>
+            </div>
+            <p class="text-muted small mb-0">
+                End-to-end predictive pipelines featuring fine-tuned ESM-2 protein language representations, FLAML AutoML, gradient-boosted trees, and Random Forest architectures for broad and organism-specific MIC regression and classification.
+            </p>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card p-4 h-100">
+            <div class="d-flex align-items-center gap-2 mb-3">
+                <span class="badge bg-info-subtle text-info border border-info fs-6 p-2">🌐</span>
+                <h3 class="h5 fw-bold mb-0">Open &amp; Reproducible</h3>
+            </div>
+            <p class="text-muted small mb-0">
+                Publicly versioned releases hosted on Zenodo, standalone CLI tools (<code>sample-amp-pred</code>), comprehensive REST API endpoints, and complete reproducible extraction pipelines distributed under permissive open licenses.
+            </p>
+        </div>
+    </div>
+</div>
+{% endblock %}

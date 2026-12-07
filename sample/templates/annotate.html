@@ -1,0 +1,526 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card p-4 mb-4">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+        <div>
+            <h1 class="display-6 fw-bold mb-2"><span class="text-gradient">Peptide Annotation Suite</span></h1>
+            <p class="text-muted mb-0">
+                Analyze <strong>one or more peptides</strong> simultaneously: compute physicochemical descriptors,
+                scan <strong>Pfam-A</strong> curated domain families and <strong>sAMPle derived HMM profiles</strong>,
+                and run a <strong>distance-weighted, uncertainty-aware ESM-2 kNN</strong> search over all curated
+                sAMPle entries. Only <strong>strongly supported, high-trust</strong> biological activities, targets,
+                and quantitative potencies (with calibrated 90% conformal prediction intervals) are reported; low-support
+                or out-of-domain queries explicitly abstain.
+            </p>
+        </div>
+        {% if validation_summary %}
+        <div class="bg-body-tertiary border rounded-3 p-3 small" style="min-width: 260px;">
+            <div class="fw-bold text-uppercase text-muted mb-1" style="font-size: 0.72rem;">40% CD-HIT Calibrated kNN</div>
+            <div>Indexed curated peptides: <strong>{{ "{:,}".format(validation_summary.n_indexed_peptides) }}</strong></div>
+            <div>Homology clusters (40%): <strong>{{ "{:,}".format(validation_summary.n_cdhit_40_clusters) }}</strong></div>
+            <div>Conformal PI target: <strong>{{ (validation_summary.conformal_nominal_coverage * 100)|int }}%</strong></div>
+            <div class="mt-1"><a href="/api/v1/annotate/validation" target="_blank" class="small">Inspect validation report (JSON) &#8599;</a></div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card p-4 mb-4">
+    <form id="annotateForm">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+            <label for="annotateSequences" class="form-label small text-muted text-uppercase fw-bold mb-0">
+                Peptide Sequence(s) &mdash; Plain Lines or Multi-FASTA (up to 50 peptides)
+            </label>
+            <div class="d-flex gap-2 flex-wrap">
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="btnExampleBatch">Load 3-Peptide Example</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="btnExampleDefensin">Load Defensin Example</button>
+            </div>
+        </div>
+        <textarea class="form-control font-monospace mb-3" id="annotateSequences" name="sequences" rows="6"
+                  placeholder=">Magainin-2&#10;GIGKFLHSAKKFGKAFVGEIMNS&#10;>LL-37&#10;LLGDFFRKSKEKIGKEFKRIVQRIKDFLRNLVPRTES" required>{{ prefill_sequence or '' }}</textarea>
+
+        <div class="row g-3 align-items-center mb-3">
+            <div class="col-md-9 d-flex flex-wrap gap-4">
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="optSampleHmms" checked>
+                    <label class="form-check-label small" for="optSampleHmms">
+                        sAMPle HMM Profiles (<code>hmmscan</code>)
+                    </label>
+                </div>
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="optPfam" checked>
+                    <label class="form-check-label small" for="optPfam">
+                        Pfam-A Families (<code>hmmsearch --cut_ga</code>, ~18s)
+                    </label>
+                </div>
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="optKnn" checked>
+                    <label class="form-check-label small" for="optKnn">
+                        Distance-Weighted ESM-2 kNN (High-Trust Gated)
+                    </label>
+                </div>
+            </div>
+            <div class="col-md-3 text-md-end">
+                <button type="submit" class="btn btn-gradient px-4 w-100" id="btnRunAnnotate">
+                    Annotate Peptides
+                </button>
+            </div>
+        </div>
+    </form>
+
+    <div id="annotateStatus" class="alert alert-info d-none py-2 small mb-0"></div>
+    <div id="annotateError" class="alert alert-danger d-none py-2 small mb-0"></div>
+</div>
+
+<!-- Results Container -->
+<div id="annotateResultsWrap" class="d-none mb-4">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <h2 class="h4 fw-bold mb-0" id="annotateResultsHeading">Annotation Results</h2>
+        <div class="d-flex gap-2">
+            <button type="button" class="btn btn-outline-primary btn-sm" id="btnExportJson">Download JSON</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="btnExportCsv">Download Summary CSV</button>
+        </div>
+    </div>
+    <div id="annotateCards" class="d-flex flex-column gap-4"></div>
+</div>
+
+<!-- Validation Metrics Card (matching other prediction tools) -->
+<div class="card p-4 mt-4">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+        <div>
+            <h2 class="h5 fw-bold mb-1">Model Validation Metrics</h2>
+            <p class="text-muted small mb-0">
+                Out-of-fold 5-fold <strong>40% CD-HIT sequence-identity grouped cross-validation</strong> over
+                curated sAMPle entries, with 400 bootstrap resamples, 20-repeat y-randomization null controls, and
+                split-conformal 90% prediction intervals. Low-support endpoints are withheld from serving.
+            </p>
+        </div>
+        {% if validation_report %}
+        <a href="/api/v1/annotate/validation" target="_blank" class="btn btn-outline-secondary btn-sm">Raw JSON &#8599;</a>
+        {% endif %}
+    </div>
+
+    {% if validation_report %}
+    {% set cls_rows = (validation_report.activity_classes or []) + (validation_report.biological_targets or []) %}
+    {% if cls_rows %}
+    <h3 class="h6 fw-bold text-uppercase text-muted mt-3 mb-2">Activity Class &amp; Biological Target Classification</h3>
+    <div class="table-responsive mb-4">
+        <table class="table table-striped table-sm align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Endpoint</th>
+                    <th>Type</th>
+                    <th class="text-end">n (Positives)</th>
+                    <th class="text-end">ROC-AUC [95% CI]</th>
+                    <th class="text-end">PR-AUC [95% CI]</th>
+                    <th class="text-end">High-Trust Prec.</th>
+                    <th class="text-end">HT Coverage</th>
+                    <th class="text-end">Null p</th>
+                    <th class="text-end">Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in validation_report.activity_classes or [] %}
+                {% set ht = row.high_trust_selective or {} %}
+                {% set yr = row.y_randomization or {} %}
+                <tr>
+                    <td class="fw-semibold text-capitalize small">{{ row.name }}</td>
+                    <td class="small text-muted">Activity class</td>
+                    <td class="text-end small">{{ "{:,}".format(row.n_evaluated or 0) }} ({{ "{:,}".format(row.n_positives or 0) }})</td>
+                    <td class="text-end small fw-bold">
+                        {{ "%.3f"|format(row.roc_auc) if row.roc_auc is not none else '—' }}
+                        {% if row.roc_auc_ci95 %}<span class="fw-normal text-muted">[{{ "%.3f"|format(row.roc_auc_ci95[0]) }}, {{ "%.3f"|format(row.roc_auc_ci95[1]) }}]</span>{% endif %}
+                    </td>
+                    <td class="text-end small">
+                        {{ "%.3f"|format(row.pr_auc) if row.pr_auc is not none else '—' }}
+                        {% if row.pr_auc_ci95 %}<span class="text-muted">[{{ "%.3f"|format(row.pr_auc_ci95[0]) }}, {{ "%.3f"|format(row.pr_auc_ci95[1]) }}]</span>{% endif %}
+                    </td>
+                    <td class="text-end small">{{ "%.1f%%"|format(ht.precision * 100) if ht.precision is not none else '—' }}</td>
+                    <td class="text-end small">{{ "%.1f%%"|format(ht.coverage * 100) if ht.coverage is not none else '—' }}</td>
+                    <td class="text-end small font-monospace">{{ "%.1e"|format(yr.p_value) if yr.p_value is not none else '—' }}</td>
+                    <td class="text-end">
+                        {% if ht.served %}<span class="badge bg-success">Served</span>{% else %}<span class="badge bg-secondary">Withheld</span>{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+                {% for row in validation_report.biological_targets or [] %}
+                {% set ht = row.high_trust_selective or {} %}
+                {% set yr = row.y_randomization or {} %}
+                <tr>
+                    <td class="fw-semibold small fst-italic">{{ row.name }}</td>
+                    <td class="small text-muted">Biological target</td>
+                    <td class="text-end small">{{ "{:,}".format(row.n_evaluated or 0) }} ({{ "{:,}".format(row.n_positives or 0) }})</td>
+                    <td class="text-end small fw-bold">
+                        {{ "%.3f"|format(row.roc_auc) if row.roc_auc is not none else '—' }}
+                        {% if row.roc_auc_ci95 %}<span class="fw-normal text-muted">[{{ "%.3f"|format(row.roc_auc_ci95[0]) }}, {{ "%.3f"|format(row.roc_auc_ci95[1]) }}]</span>{% endif %}
+                    </td>
+                    <td class="text-end small">
+                        {{ "%.3f"|format(row.pr_auc) if row.pr_auc is not none else '—' }}
+                        {% if row.pr_auc_ci95 %}<span class="text-muted">[{{ "%.3f"|format(row.pr_auc_ci95[0]) }}, {{ "%.3f"|format(row.pr_auc_ci95[1]) }}]</span>{% endif %}
+                    </td>
+                    <td class="text-end small">{{ "%.1f%%"|format(ht.precision * 100) if ht.precision is not none else '—' }}</td>
+                    <td class="text-end small">{{ "%.1f%%"|format(ht.coverage * 100) if ht.coverage is not none else '—' }}</td>
+                    <td class="text-end small font-monospace">{{ "%.1e"|format(yr.p_value) if yr.p_value is not none else '—' }}</td>
+                    <td class="text-end">
+                        {% if ht.served %}<span class="badge bg-success">Served</span>{% else %}<span class="badge bg-secondary">Withheld</span>{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+
+    {% if validation_report.quantitative_potency %}
+    <h3 class="h6 fw-bold text-uppercase text-muted mb-2">Quantitative Potency Estimation (90% Conformal Prediction Intervals)</h3>
+    <div class="table-responsive">
+        <table class="table table-striped table-sm align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Target</th>
+                    <th>Assay</th>
+                    <th class="text-end">n (Eval.)</th>
+                    <th class="text-end">Full MAE / RMSE</th>
+                    <th class="text-end">Full R&sup2; (&rho;)</th>
+                    <th class="text-end">PI90 Cov.</th>
+                    <th class="text-end">HT MAE</th>
+                    <th class="text-end">HT R&sup2; (&rho;)</th>
+                    <th class="text-end">MAE &Delta;</th>
+                    <th class="text-end">Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in validation_report.quantitative_potency %}
+                {% set fc = row.full_coverage or {} %}
+                {% set ht = row.high_trust_selective or {} %}
+                <tr>
+                    <td class="fw-semibold small fst-italic">{{ row.target }}</td>
+                    <td><span class="badge bg-secondary">{{ row.metric }}</span></td>
+                    <td class="text-end small">{{ "{:,}".format(row.n_measured or 0) }} ({{ "{:,}".format(row.n_evaluable or 0) }})</td>
+                    <td class="text-end small">{{ "%.3f"|format(fc.mae) if fc.mae is not none else '—' }} / {{ "%.3f"|format(fc.rmse) if fc.rmse is not none else '—' }}</td>
+                    <td class="text-end small">{{ "%.3f"|format(fc.r2) if fc.r2 is not none else '—' }} ({{ "%.3f"|format(fc.spearman_rho) if fc.spearman_rho is not none else '—' }})</td>
+                    <td class="text-end small">{{ "%.1f%%"|format(fc.pi90_coverage * 100) if fc.pi90_coverage is not none else '—' }}</td>
+                    <td class="text-end small fw-bold">{{ "%.3f"|format(ht.mae) if ht.mae is not none else '—' }}</td>
+                    <td class="text-end small">{{ "%.3f"|format(ht.r2) if ht.r2 is not none else '—' }} ({{ "%.3f"|format(ht.spearman_rho) if ht.spearman_rho is not none else '—' }})</td>
+                    <td class="text-end small">{{ "%.1f%%"|format(ht.mae_reduction_pct) if ht.mae_reduction_pct is not none else '—' }}</td>
+                    <td class="text-end">
+                        {% if ht.served %}<span class="badge bg-success">Served</span>{% else %}<span class="badge bg-secondary">Withheld</span>{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+    {% else %}
+    <div class="text-center py-4 text-muted border border-secondary border-dashed rounded bg-body-tertiary">
+        <p class="mb-0">No kNN annotation validation report loaded (<code>knn_annotation_validation.json</code>).</p>
+    </div>
+    {% endif %}
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const form = document.getElementById("annotateForm");
+    const seqInput = document.getElementById("annotateSequences");
+    const optPfam = document.getElementById("optPfam");
+    const optSampleHmms = document.getElementById("optSampleHmms");
+    const optKnn = document.getElementById("optKnn");
+    const runBtn = document.getElementById("btnRunAnnotate");
+    const statusEl = document.getElementById("annotateStatus");
+    const errEl = document.getElementById("annotateError");
+    const resultsWrap = document.getElementById("annotateResultsWrap");
+    const resultsHeading = document.getElementById("annotateResultsHeading");
+    const cardsEl = document.getElementById("annotateCards");
+    let lastPayload = null;
+
+    document.getElementById("btnExampleBatch").addEventListener("click", () => {
+        seqInput.value =
+            ">Magainin-2\nGIGKFLHSAKKFGKAFVGEIMNS\n" +
+            ">LL-37\nLLGDFFRKSKEKIGKEFKRIVQRIKDFLRNLVPRTES\n" +
+            ">Cecropin-A\nKWKLFKKIEKVGQNIRDGIIKAGPAVAVVGQATQIAK";
+    });
+    document.getElementById("btnExampleDefensin").addEventListener("click", () => {
+        seqInput.value =
+            ">Plectasin_variant\nGFGCNGPWYEDDGRCHNHCKSIKGYKGGYCAKGGFVCKCY";
+    });
+
+    function esc(v) {
+        return String(v == null ? "" : v)
+            .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+    }
+    function fmtNum(v, digits = 2) {
+        if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
+        return Number(v).toFixed(digits);
+    }
+    function trustBadge(tier) {
+        if (tier === "high_trust") return '<span class="badge bg-success">High Trust</span>';
+        if (tier === "strong_support") return '<span class="badge bg-primary">Strong Support</span>';
+        if (tier === "abstained_low_support") return '<span class="badge bg-warning text-dark">Abstained (Low Support)</span>';
+        if (tier === "out_of_domain") return '<span class="badge bg-secondary">Abstained (Out of Domain)</span>';
+        return '<span class="badge bg-secondary">Unavailable</span>';
+    }
+
+    function renderPeptideCard(item) {
+        if (item.error) {
+            return `
+            <div class="card p-4 border-danger">
+                <div class="d-flex justify-content-between align-items-center">
+                    <h3 class="h5 fw-bold mb-0">${esc(item.name)}</h3>
+                    <span class="badge bg-danger">Invalid sequence</span>
+                </div>
+                <div class="font-monospace small text-muted mt-1 text-break">${esc(item.sequence)}</div>
+                <div class="alert alert-danger py-2 small mt-2 mb-0">${esc(item.error)}</div>
+            </div>`;
+        }
+
+        const pc = item.physicochemical || {};
+        const knn = item.knn_prediction;
+        const pfam = item.pfam_hits || [];
+        const shmms = item.sample_hmm_hits || [];
+
+        // 1. High-trust kNN predictions
+        let knnHtml = '<p class="small text-muted mb-0">kNN similarity prediction was not enabled for this run.</p>';
+        if (knn) {
+            const actRows = (knn.supported_activities || []).map(a => `
+                <tr>
+                    <td class="text-capitalize fw-semibold">${esc(a.activity_class)}</td>
+                    <td><strong>${(a.probability * 100).toFixed(1)}%</strong></td>
+                    <td>${(a.lcb95 * 100).toFixed(1)}%</td>
+                    <td>${a.mean_similarity.toFixed(3)}</td>
+                    <td>${a.supporting_neighbors} (N<sub>eff</sub>=${a.support_neff})</td>
+                    <td>${a.validated_precision ? (a.validated_precision * 100).toFixed(1) + '%' : '—'}</td>
+                </tr>`).join("");
+
+            const tgtRows = (knn.supported_targets || []).map(t => `
+                <tr>
+                    <td><a href="/targets/${encodeURIComponent(t.target)}" class="fw-semibold text-decoration-none">${esc(t.target)}</a></td>
+                    <td><strong>${(t.probability * 100).toFixed(1)}%</strong></td>
+                    <td>${(t.lcb95 * 100).toFixed(1)}%</td>
+                    <td>${t.mean_similarity.toFixed(3)}</td>
+                    <td>${t.supporting_neighbors} (N<sub>eff</sub>=${t.support_neff})</td>
+                    <td>${t.validated_precision ? (t.validated_precision * 100).toFixed(1) + '%' : '—'}</td>
+                </tr>`).join("");
+
+            const potRows = (knn.supported_potencies || []).map(p => `
+                <tr>
+                    <td><a href="/targets/${encodeURIComponent(p.target)}" class="fw-semibold text-decoration-none">${esc(p.target)}</a></td>
+                    <td><span class="badge bg-secondary">${esc(p.metric)}</span></td>
+                    <td><strong>${p.predicted_potency_pM.toFixed(2)}</strong> <span class="text-muted small">(${p.predicted_uM.toFixed(2)} &mu;M)</span></td>
+                    <td class="small">[${p.pi90_potency_low.toFixed(2)}, ${p.pi90_potency_high.toFixed(2)}] <span class="text-muted">(${p.pi90_uM_low.toFixed(2)}&ndash;${p.pi90_uM_high.toFixed(2)} &mu;M)</span></td>
+                    <td>&plusmn;${p.uncertainty_sigma.toFixed(2)}</td>
+                    <td>${p.mean_similarity.toFixed(3)} (${p.supporting_neighbors})</td>
+                </tr>`).join("");
+
+            const nbrRows = (knn.similar_entries || []).slice(0, 8).map(n => `
+                <tr>
+                    <td><a href="/search/peptide/${encodeURIComponent(n.entry_id)}" target="_blank" class="font-monospace fw-bold text-decoration-none">${esc(n.entry_id)}</a></td>
+                    <td class="small">${esc(n.name || '—')}</td>
+                    <td><strong>${n.similarity.toFixed(4)}</strong></td>
+                    <td class="font-monospace small text-truncate" style="max-width: 210px;" title="${esc(n.sequence)}">${esc(n.sequence)}</td>
+                    <td class="small">${(n.activities || []).map(x => `<span class="badge bg-info-subtle text-info-emphasis border me-1">${esc(x)}</span>`).join("") || '<span class="text-muted">—</span>'}</td>
+                </tr>`).join("");
+
+            knnHtml = `
+                <div class="d-flex flex-wrap gap-3 align-items-center small bg-body-tertiary rounded p-2 px-3 mb-3">
+                    <div>Status: ${trustBadge(knn.trust_tier)}</div>
+                    <div>Max Cosine Sim: <strong>${knn.max_similarity.toFixed(4)}</strong></div>
+                    <div>Weighted Mean Sim: <strong>${knn.mean_similarity.toFixed(4)}</strong></div>
+                    <div>Effective Support N<sub>eff</sub>: <strong>${knn.n_eff_neighbors}</strong></div>
+                    <div>Epistemic Uncertainty (1&minus;s&#772;): <strong>${knn.epistemic_uncertainty.toFixed(4)}</strong></div>
+                </div>
+                ${knn.abstained_reason ? `<div class="alert alert-warning py-2 small mb-3">${esc(knn.abstained_reason)}</div>` : ""}
+
+                <div class="row g-3 mb-3">
+                    <div class="col-lg-6">
+                        <h4 class="h6 fw-bold text-uppercase text-muted mb-2">Strongly Supported Activity Classes</h4>
+                        ${actRows ? `
+                        <div class="table-responsive"><table class="table table-sm align-middle mb-0 small">
+                            <thead><tr><th>Activity</th><th>Prob.</th><th>95% LCB</th><th>Sim.</th><th>Support</th><th>CV Prec.</th></tr></thead>
+                            <tbody>${actRows}</tbody>
+                        </table></div>` : `<p class="small text-muted mb-0">No activity class cleared the calibrated high-trust threshold.</p>`}
+                    </div>
+                    <div class="col-lg-6">
+                        <h4 class="h6 fw-bold text-uppercase text-muted mb-2">Strongly Supported Biological Targets</h4>
+                        ${tgtRows ? `
+                        <div class="table-responsive"><table class="table table-sm align-middle mb-0 small">
+                            <thead><tr><th>Canonical Target</th><th>Prob.</th><th>95% LCB</th><th>Sim.</th><th>Support</th><th>CV Prec.</th></tr></thead>
+                            <tbody>${tgtRows}</tbody>
+                        </table></div>` : `<p class="small text-muted mb-0">No biological target cleared the calibrated high-trust threshold.</p>`}
+                    </div>
+                </div>
+
+                ${potRows ? `
+                <div class="mb-3">
+                    <h4 class="h6 fw-bold text-uppercase text-muted mb-2">High-Trust Quantitative Bioactivity Estimates (90% Conformal PI)</h4>
+                    <div class="table-responsive"><table class="table table-sm align-middle mb-0 small">
+                        <thead><tr><th>Target</th><th>Assay</th><th>Predicted &minus;log<sub>10</sub>[M] (&mu;M)</th><th>90% Prediction Interval</th><th>Local &sigma;</th><th>Sim. (n)</th></tr></thead>
+                        <tbody>${potRows}</tbody>
+                    </table></div>
+                </div>` : ""}
+
+                <details class="mt-2">
+                    <summary class="small fw-semibold text-primary" style="cursor: pointer;">
+                        Nearest Curated sAMPle Entries in ESM-2 Space (${(knn.similar_entries || []).length} shown)
+                    </summary>
+                    <div class="table-responsive mt-2"><table class="table table-sm align-middle mb-0 small">
+                        <thead><tr><th>Entry ID</th><th>Name</th><th>Cosine Sim.</th><th>Sequence</th><th>Known Activities</th></tr></thead>
+                        <tbody>${nbrRows}</tbody>
+                    </table></div>
+                </details>`;
+        }
+
+        // 2. Pfam & sAMPle HMM panels
+        const pfamHtml = pfam.length
+            ? `<div class="table-responsive"><table class="table table-sm align-middle mb-0 small">
+                <thead><tr><th>Pfam Family</th><th>Accession</th><th>E-value</th><th>Score</th><th>Region</th></tr></thead>
+                <tbody>${pfam.map(h => `
+                    <tr>
+                        <td class="fw-semibold">${esc(h.family)}</td>
+                        <td><a href="${esc(h.pfam_url)}" target="_blank" rel="noopener noreferrer" class="font-monospace">${esc(h.accession)} &#8599;</a></td>
+                        <td class="font-monospace">${Number(h.evalue).toExponential(2)}</td>
+                        <td>${h.score}</td>
+                        <td class="font-monospace">${h.env_from != null ? `${h.env_from}-${h.env_to}` : '—'}</td>
+                    </tr>`).join("")}</tbody>
+               </table></div>`
+            : `<p class="small text-muted mb-0">No Pfam-A domain hits above gathering threshold (--cut_ga).</p>`;
+
+        const shmmHtml = shmms.length
+            ? `<div class="table-responsive"><table class="table table-sm align-middle mb-0 small">
+                <thead><tr><th>sAMPle Family Profile</th><th>E-value</th><th>Score</th><th>Bias</th></tr></thead>
+                <tbody>${shmms.map(h => `
+                    <tr>
+                        <td><a href="${esc(h.family_url)}" class="font-monospace fw-semibold">${esc(h.family_id)}</a></td>
+                        <td class="font-monospace">${Number(h.evalue).toExponential(2)}</td>
+                        <td>${h.score}</td>
+                        <td>${h.bias}</td>
+                    </tr>`).join("")}</tbody>
+               </table></div>`
+            : `<p class="small text-muted mb-0">No sAMPle derived family HMM hits (E &le; 1e-2).</p>`;
+
+        return `
+        <div class="card p-4">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+                <div>
+                    <h3 class="h5 fw-bold mb-1">${esc(item.name)}</h3>
+                    <div class="font-monospace small text-muted text-break">${esc(item.sequence)}</div>
+                </div>
+                <div>${knn ? trustBadge(knn.trust_tier) : ''}</div>
+            </div>
+
+            <div class="border-top pt-3 mt-2 mb-3">
+                <h4 class="h6 fw-bold text-uppercase text-muted mb-2">Physicochemical Features</h4>
+                <div class="row g-2 small">
+                    <div class="col-6 col-md-3 col-lg-2"><div class="p-2 rounded bg-body-tertiary">Length: <strong>${pc.sequence_length ?? '—'} aa</strong></div></div>
+                    <div class="col-6 col-md-3 col-lg-2"><div class="p-2 rounded bg-body-tertiary">MW: <strong>${fmtNum(pc.molecular_weight, 1)} Da</strong></div></div>
+                    <div class="col-6 col-md-3 col-lg-2"><div class="p-2 rounded bg-body-tertiary">Charge (7.4): <strong>${fmtNum(pc.net_charge_ph74, 2)}</strong></div></div>
+                    <div class="col-6 col-md-3 col-lg-2"><div class="p-2 rounded bg-body-tertiary">pI: <strong>${fmtNum(pc.isoelectric_point, 2)}</strong></div></div>
+                    <div class="col-6 col-md-3 col-lg-2"><div class="p-2 rounded bg-body-tertiary">GRAVY: <strong>${fmtNum(pc.hydrophobicity_gravy, 3)}</strong></div></div>
+                    <div class="col-6 col-md-3 col-lg-2"><div class="p-2 rounded bg-body-tertiary">Boman: <strong>${fmtNum(pc.boman_index, 2)}</strong></div></div>
+                    <div class="col-6 col-md-3 col-lg-2"><div class="p-2 rounded bg-body-tertiary">Aliphatic: <strong>${fmtNum(pc.aliphatic_index, 1)}</strong></div></div>
+                    <div class="col-6 col-md-3 col-lg-2"><div class="p-2 rounded bg-body-tertiary">Instability: <strong>${fmtNum(pc.instability_index, 1)}</strong></div></div>
+                    <div class="col-6 col-md-3 col-lg-2"><div class="p-2 rounded bg-body-tertiary">&mu;H (&alpha;): <strong>${fmtNum(pc.hydrophobic_moment_alpha, 3)}</strong></div></div>
+                    <div class="col-6 col-md-3 col-lg-2"><div class="p-2 rounded bg-body-tertiary">&mu;H (&beta;): <strong>${fmtNum(pc.hydrophobic_moment_beta, 3)}</strong></div></div>
+                    <div class="col-6 col-md-3 col-lg-2"><div class="p-2 rounded bg-body-tertiary">LogP: <strong>${fmtNum(pc.logp, 2)}</strong></div></div>
+                    <div class="col-6 col-md-3 col-lg-2"><div class="p-2 rounded bg-body-tertiary">Cationic: <strong>${pc.cationic_fraction != null ? (pc.cationic_fraction * 100).toFixed(1) + '%' : '—'}</strong></div></div>
+                </div>
+            </div>
+
+            <div class="row g-3 border-top pt-3 mb-3">
+                <div class="col-lg-6">
+                    <h4 class="h6 fw-bold text-uppercase text-muted mb-2">Pfam-A Family Matches</h4>
+                    ${pfamHtml}
+                </div>
+                <div class="col-lg-6">
+                    <h4 class="h6 fw-bold text-uppercase text-muted mb-2">sAMPle Derived HMM Profiles</h4>
+                    ${shmmHtml}
+                </div>
+            </div>
+
+            <div class="border-top pt-3">
+                <h4 class="h6 fw-bold text-uppercase text-muted mb-2">Distance-Weighted ESM-2 kNN Bioactivity &amp; Target Predictions</h4>
+                ${knnHtml}
+            </div>
+        </div>`;
+    }
+
+    form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        errEl.classList.add("d-none");
+        statusEl.classList.remove("d-none");
+        statusEl.textContent = optPfam.checked
+            ? "Running physicochemical descriptors, Pfam-A hmmsearch (~18s), sAMPle HMM scan, and distance-weighted ESM-2 kNN..."
+            : "Running physicochemical descriptors, sAMPle HMM scan, and distance-weighted ESM-2 kNN...";
+        runBtn.disabled = true;
+
+        try {
+            const resp = await fetch("/annotate/run", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "Accept": "application/json" },
+                body: JSON.stringify({
+                    sequences: seqInput.value,
+                    include_pfam: optPfam.checked,
+                    include_sample_hmms: optSampleHmms.checked,
+                    include_knn: optKnn.checked,
+                }),
+            });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.detail || "Annotation failed.");
+
+            lastPayload = data;
+            statusEl.classList.add("d-none");
+            resultsHeading.textContent = `Annotation Results (${data.valid_count}/${data.count} valid peptide${data.count === 1 ? '' : 's'})`;
+            cardsEl.innerHTML = (data.results || []).map(renderPeptideCard).join("");
+            resultsWrap.classList.remove("d-none");
+            resultsWrap.scrollIntoView({ behavior: "smooth", block: "start" });
+        } catch (err) {
+            statusEl.classList.add("d-none");
+            errEl.textContent = err.message || "Unexpected annotation error.";
+            errEl.classList.remove("d-none");
+        } finally {
+            runBtn.disabled = false;
+        }
+    });
+
+    document.getElementById("btnExportJson").addEventListener("click", () => {
+        if (!lastPayload) return;
+        const blob = new Blob([JSON.stringify(lastPayload, null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "sample_annotations.json";
+        a.click();
+    });
+
+    document.getElementById("btnExportCsv").addEventListener("click", () => {
+        if (!lastPayload) return;
+        const header = [
+            "name", "sequence", "length", "mw_da", "net_charge_ph74", "pI", "gravy",
+            "pfam_hits", "sample_hmm_hits", "trust_tier", "max_sim", "mean_sim",
+            "supported_activities", "supported_targets", "supported_potencies"
+        ];
+        const rows = [header.join(",")];
+        (lastPayload.results || []).forEach(r => {
+            const pc = r.physicochemical || {};
+            const k = r.knn_prediction || {};
+            const vals = [
+                r.name, r.sequence, pc.sequence_length ?? "", pc.molecular_weight ?? "",
+                pc.net_charge_ph74 ?? "", pc.isoelectric_point ?? "", pc.hydrophobicity_gravy ?? "",
+                (r.pfam_hits || []).map(h => h.accession).join(";"),
+                (r.sample_hmm_hits || []).map(h => h.family_id).join(";"),
+                k.trust_tier || "", k.max_similarity ?? "", k.mean_similarity ?? "",
+                (k.supported_activities || []).map(a => `${a.activity_class}(${a.probability})`).join(";"),
+                (k.supported_targets || []).map(t => `${t.target}(${t.probability})`).join(";"),
+                (k.supported_potencies || []).map(p => `${p.target}:${p.metric}=${p.predicted_uM}uM`).join(";"),
+            ];
+            rows.push(vals.map(v => `"${String(v).replace(/"/g, '""')}"`).join(","));
+        });
+        const blob = new Blob([rows.join("\n")], { type: "text/csv" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "sample_annotations_summary.csv";
+        a.click();
+    });
+});
+</script>
+{% endblock %}

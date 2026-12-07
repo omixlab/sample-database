@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <a href="/admin" class="btn btn-outline-secondary btn-sm">&larr; Back to Administration</a>
+    <span class="small text-muted">Signed in as <code>{{ username }}</code></span>
+</div>
+
+<div class="card p-4 mb-4">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+        <div>
+            <h1 class="display-6 fw-bold mb-1"><span class="text-gradient">Community Submissions</span></h1>
+            <p class="text-muted small mb-0">
+                New peptides and biological activities contributed by the community. Verify reference
+                provenance before approving and publishing into the database.
+            </p>
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="/admin/submissions?status=pending{% if submission_type %}&submission_type={{ submission_type }}{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}"
+               class="btn btn-sm {{ 'btn-primary' if status == 'pending' else 'btn-outline-secondary' }}">
+                Pending <span class="badge bg-dark ms-1">{{ counts.pending }}</span>
+            </a>
+            <a href="/admin/submissions?status=approved{% if submission_type %}&submission_type={{ submission_type }}{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}"
+               class="btn btn-sm {{ 'btn-success' if status == 'approved' else 'btn-outline-secondary' }}">
+                Approved <span class="badge bg-dark ms-1">{{ counts.approved }}</span>
+            </a>
+            <a href="/admin/submissions?status=rejected{% if submission_type %}&submission_type={{ submission_type }}{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}"
+               class="btn btn-sm {{ 'btn-danger' if status == 'rejected' else 'btn-outline-secondary' }}">
+                Rejected <span class="badge bg-dark ms-1">{{ counts.rejected }}</span>
+            </a>
+            <a href="/admin/submissions?status=all{% if submission_type %}&submission_type={{ submission_type }}{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}"
+               class="btn btn-sm {{ 'btn-secondary' if status == 'all' else 'btn-outline-secondary' }}">
+                All <span class="badge bg-dark ms-1">{{ counts.total }}</span>
+            </a>
+        </div>
+    </div>
+
+    <form method="get" action="/admin/submissions" class="row g-2 align-items-end mt-3">
+        <input type="hidden" name="status" value="{{ status }}">
+        <div class="col-sm-4 col-md-3">
+            <label for="submission_type" class="form-label small text-muted text-uppercase fw-bold">Type</label>
+            <select id="submission_type" name="submission_type" class="form-select form-select-sm">
+                <option value="" {{ 'selected' if not submission_type else '' }}>All types</option>
+                <option value="new_peptide" {{ 'selected' if submission_type == 'new_peptide' else '' }}>New Peptide</option>
+                <option value="new_activity" {{ 'selected' if submission_type == 'new_activity' else '' }}>New Activity</option>
+            </select>
+        </div>
+        <div class="col-sm-5 col-md-7">
+            <label for="q" class="form-label small text-muted text-uppercase fw-bold">Search</label>
+            <input id="q" name="q" class="form-control form-control-sm" value="{{ query }}"
+                   placeholder="Entry ID, sequence, organism, submitter, institution, or reference...">
+        </div>
+        <div class="col-sm-3 col-md-2">
+            <button type="submit" class="btn btn-outline-primary btn-sm w-100">Filter</button>
+        </div>
+    </form>
+</div>
+
+{% if message %}<div class="alert alert-success" role="status">{{ message }}</div>{% endif %}
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+
+<div class="card p-4">
+    {% if submissions %}
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Status</th>
+                    <th>Type</th>
+                    <th>Peptide / Activity</th>
+                    <th>Reference</th>
+                    <th>Contributor &amp; Institution</th>
+                    <th>Submitted</th>
+                    <th class="text-end">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in submissions %}
+                <tr>
+                    <td class="font-monospace small text-muted">#{{ s.id }}</td>
+                    <td>
+                        {% if s.status == 'pending' %}
+                        <span class="badge bg-warning text-dark">pending</span>
+                        {% elif s.status == 'approved' %}
+                        <span class="badge bg-success">approved</span>
+                        {% else %}
+                        <span class="badge bg-danger">rejected</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <span class="badge {{ 'bg-primary' if s.submission_type == 'new_peptide' else 'bg-info text-dark' }}">
+                            {{ s.type_label }}
+                        </span>
+                    </td>
+                    <td style="max-width: 280px;">
+                        {% if s.entry_id %}
+                        <div class="font-monospace fw-bold small">{{ s.entry_id }}</div>
+                        {% endif %}
+                        {% if s.peptide_name %}
+                        <div class="small fw-semibold">{{ s.peptide_name }}</div>
+                        {% endif %}
+                        {% if s.sequence %}
+                        <div class="font-monospace small text-muted text-truncate" title="{{ s.sequence }}">{{ s.sequence }}</div>
+                        {% endif %}
+                        {% if s.activities and s.activities|length > 1 %}
+                        <div class="small">
+                            {{ s.activities|length }} activities
+                            {% if s.target_organism %}({{ s.target_organism }}, &hellip;){% endif %}
+                        </div>
+                        {% elif s.target_organism %}
+                        <div class="small">
+                            {{ s.target_organism }}
+                            {% if s.activity_type %} &middot; {{ s.activity_type }}{% endif %}
+                            {% if s.value is not none %} {{ s.value }} {{ s.unit or '' }}{% endif %}
+                        </div>
+                        {% endif %}
+                    </td>
+                    <td class="small text-truncate" style="max-width: 220px;" title="{{ s.reference }}">
+                        {{ s.reference }}
+                        {% if s.doi or s.pmid %}
+                        <div class="text-muted" style="font-size: 0.75rem;">
+                            {% if s.doi %}DOI: {{ s.doi }}{% endif %}
+                            {% if s.doi and s.pmid %} &middot; {% endif %}
+                            {% if s.pmid %}PMID: {{ s.pmid }}{% endif %}
+                        </div>
+                        {% endif %}
+                    </td>
+                    <td class="small">
+                        <div class="fw-semibold">{{ s.submitter_name }}</div>
+                        <div class="text-muted">{{ s.submitter_institution }}</div>
+                    </td>
+                    <td class="small text-muted text-nowrap">{{ s.created_at[:16]|replace('T', ' ') }}</td>
+                    <td class="text-end">
+                        <a href="/admin/submissions/{{ s.id }}" class="btn btn-gradient btn-sm">Review</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="text-center py-5 text-muted">
+        <p class="mb-1 fw-semibold">No {{ '' if status == 'all' else status ~ ' ' }}submissions match this filter.</p>
+        <p class="small mb-0">Community submissions from <code>/submit</code> will appear here for review.</p>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

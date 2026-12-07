@@ -1,0 +1,4 @@
+The following JSON contains peptides with missing `activity_value` (null) for some biological activities. Review the provided document images (especially tables) and update the JSON with the correct numerical values. Pay close attention to table headers, footnotes, or column labels for units, multipliers, or target organisms that might apply to all rows. If a value cannot be explicitly found or reliably inferred from table structure, leave it as null.
+
+Input JSON:
+{input_json}

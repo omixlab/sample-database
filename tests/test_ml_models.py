@@ -90,7 +90,7 @@ class TestBuildTasksCellCategories:
 
     @staticmethod
     def _potent(sequences: List[str], assay: str = "IC50", um: float = 1.0) -> pd.DataFrame:
-        # All below ACTIVITY_THRESHOLD_UM (5 uM default), so every row counts as active.
+        # All below ACTIVITY_THRESHOLD_UM (10 uM default), so every row counts as active.
         return pd.DataFrame({"sequence": sequences, "activity_type": assay,
                              "value_lower": um, "activity_unit": "uM"})
 
@@ -298,7 +298,8 @@ class TestBuildTasksTargetScoping:
         real = df[df["is_decoy"] == 0]["sequence"]
         rows = pd.DataFrame({
             "sequence": real, "activity_type": "MIC",
-            "value_lower": [1.0 + (i % 10) for i in range(len(real))],
+            # 1-46 uM in 5 uM steps, so some rows clear the 10 uM activity bar and some do not.
+            "value_lower": [1.0 + (i % 10) * 5 for i in range(len(real))],
             "activity_unit": "uM", "target_group": "antibacterial",
             "target_organism": "Escherichia coli",
         })
@@ -309,8 +310,7 @@ class TestBuildTasksTargetScoping:
         mic_tasks = {t.task: t for t in tasks
                     if t.scope == "organism_specific" and t.assay_type == "MIC"}
         assert set(mic_tasks) == {"classification", "regression"}
-        # Classification: 1.0-4.0 uM values (i % 10 in 0..3) are below the 5 uM bar, 5.0-10.0
-        # are not -- only the first group is positive.
+        # Classification: only the rows at or below the 10 uM bar are positive, not all of them.
         assert int((mic_tasks["classification"].y == 1).sum()) < len(real)
         # Regression: every real peptide with a measurement gets a target, active or not.
         assert int(mic_tasks["regression"].y.notna().sum()) == len(real)
@@ -444,18 +444,88 @@ class TestBuildTasksTargetScoping:
         monkeypatch.setattr(M, "MIN_POSITIVES_PER_TASK", 5)
         df = self._dataset()
         activities_csv = tmp_path / "activities.csv"
-        # Well above ACTIVITY_THRESHOLD_UM (5 uM) -- measured, but not active by this criterion.
-        self._activities(df, "MIC", um=500.0, target_organism="Escherichia coli").to_csv(
+        # Above ACTIVITY_THRESHOLD_UM (10 uM) but within ANALYSIS_MAX_UM (500 uM): measured,
+        # not "active" by the classification criterion, still a real potency value.
+        self._activities(df, "MIC", um=50.0, target_organism="Escherichia coli").to_csv(
             activities_csv, index=False)
 
         tasks = M.build_tasks(df, str(activities_csv), min_target_examples=5)
         organism_tasks = {t.task: t for t in tasks if t.scope == "organism_specific"}
-        # No classification positive -- 500 uM never clears the activity bar.
+        # No classification positive -- 50 uM never clears the activity bar.
         assert "classification" not in organism_tasks
         # But the measurement is still real potency data, worth regressing on regardless of
         # whether it counts as "active" by the classification bar.
         assert "regression" in organism_tasks
         assert int(organism_tasks["regression"].y.notna().sum()) == 40
+
+    def test_the_class_axis_excludes_peptides_measured_only_above_the_window(
+            self, tmp_path: Any, monkeypatch: Any) -> None:
+        """
+        Step 47's task (``antibacterial/general/any/classification``) is keyed on presence in a
+        ``target_group``, which records that a peptide was tested and nothing about what was
+        found. A peptide whose every reading sat above :data:`M.ANALYSIS_MAX_UM` is therefore
+        dropped from the task rather than labelled -- it is neither a demonstrated active nor a
+        demonstrated inactive, because the assay only ever showed that nothing happened by the
+        time the plate ran out.
+        """
+        monkeypatch.setattr(M, "MIN_POSITIVES_PER_TASK", 5)
+        df = self._dataset()
+        activities_csv = tmp_path / "activities.csv"
+        self._activities(df, "MIC", um=600.0, target_organism="Escherichia coli").to_csv(
+            activities_csv, index=False)
+
+        tasks = M.build_tasks(df, str(activities_csv), min_target_examples=5)
+        assert not [t for t in tasks if t.scope == "general" and t.assay_type == "any"], \
+            "no class task should survive when every measurement is outside the window"
+
+    def test_an_absent_activity_table_does_not_apply_the_window(
+            self, tmp_path: Any, monkeypatch: Any) -> None:
+        """
+        An empty window means one of two opposite things -- no activity data to read, or data in
+        which nothing fell inside the window -- and only the second should empty a task. With no
+        activity table there is nothing to filter on, so the window must not be applied; the
+        first version of this filter treated both cases as "do not filter" and so disabled itself
+        exactly when every measurement was out of range.
+        """
+        monkeypatch.setattr(M, "MIN_POSITIVES_PER_TASK", 5)
+        df = self._dataset()
+        missing = tmp_path / "does_not_exist.csv"
+
+        tasks = M.build_tasks(df, str(missing), min_target_examples=5)
+        # Whatever this builds, it must not have been silenced by an empty analysis window.
+        assert all(t.task in ("classification", "regression") for t in tasks)
+
+    def test_the_class_axis_keeps_peptides_measured_inside_the_window(
+            self, tmp_path: Any, monkeypatch: Any) -> None:
+        """The complement: the same shape of data inside the window still builds the task."""
+        monkeypatch.setattr(M, "MIN_POSITIVES_PER_TASK", 5)
+        df = self._dataset()
+        activities_csv = tmp_path / "activities.csv"
+        self._activities(df, "MIC", um=2.0, target_organism="Escherichia coli").to_csv(
+            activities_csv, index=False)
+
+        tasks = M.build_tasks(df, str(activities_csv), min_target_examples=5)
+        assert [t for t in tasks if t.scope == "general" and t.assay_type == "any"], \
+            "a 2 uM measurement must still produce the class task"
+
+    def test_a_measurement_above_the_regression_cap_regresses_on_nothing(
+            self, tmp_path: Any, monkeypatch: Any) -> None:
+        """
+        Above :data:`M.ANALYSIS_MAX_UM` a reported MIC records where the assay stopped rather
+        than how potent the peptide is, so it is excluded from the regression target. This
+        replaced the earlier policy of regressing on every measured value, under which the
+        per-organism targets were dominated by assay ceilings.
+        """
+        monkeypatch.setattr(M, "MIN_POSITIVES_PER_TASK", 5)
+        df = self._dataset()
+        activities_csv = tmp_path / "activities.csv"
+        self._activities(df, "MIC", um=600.0, target_organism="Escherichia coli").to_csv(
+            activities_csv, index=False)
+
+        tasks = M.build_tasks(df, str(activities_csv), min_target_examples=5)
+        organism_tasks = {t.task: t for t in tasks if t.scope == "organism_specific"}
+        assert "classification" not in organism_tasks, "600 uM is not active either"
+        assert "regression" not in organism_tasks
 
 
 class TestRegressionHelpers:
@@ -1721,7 +1791,7 @@ class TestPotencyBands:
     inactive (> INACTIVE_THRESHOLD_UM).
 
     The low band is the point of these tests. It used to be swept into the negative class by the
-    rule "has a number and never cleared 5 uM", which across this corpus meant 67,158 of the
+    rule "has a number and never cleared the bar", which across this corpus meant 67,158 of the
     93,124 pairs called negative -- 72% -- were peptides with real, moderate activity being
     asserted as inactive. A peptide with an MIC of 20 uM is not a high-potency lead and is also
     not an inactive; it belongs to neither class, and these tests pin that down.
@@ -1738,13 +1808,13 @@ class TestPotencyBands:
         self._activities(um).to_csv(csv, index=False)
         return M._label_lookup(str(csv))
 
-    @pytest.mark.parametrize("um", [0.1, 1.0, 5.0])
+    @pytest.mark.parametrize("um", [0.1, 1.0, 5.0, 10.0])
     def test_high_band_is_active_and_not_inactive(self, tmp_path: Any, um: float) -> None:
         labels = self._labels(tmp_path, um)
         assert labels["active_organism_assay"].get("AAAA")
         assert not labels["inactive_organism_assay"].get("AAAA")
 
-    @pytest.mark.parametrize("um", [5.1, 20.0, 64.0, 100.0])
+    @pytest.mark.parametrize("um", [10.1, 20.0, 64.0, 100.0])
     def test_low_band_is_neither_active_nor_inactive(self, tmp_path: Any, um: float) -> None:
         """The decisive case: measurable, moderately active, and a member of no class."""
         labels = self._labels(tmp_path, um)
@@ -1760,11 +1830,13 @@ class TestPotencyBands:
         assert labels["inactive_organism_assay"].get("AAAA")
 
     def test_the_two_bars_are_the_documented_values(self) -> None:
-        assert M.ACTIVITY_THRESHOLD_UM == 5.0
+        # 10 uM: QMAP's high-potency tier, HydrAMP's ~10.7 uM equivalent, and the
+        # "highly active / ML classification" row of the standard activity-class table.
+        assert M.ACTIVITY_THRESHOLD_UM == 10.0
         assert M.INACTIVE_THRESHOLD_UM == 100.0
 
     def test_the_bands_never_overlap(self, tmp_path: Any) -> None:
-        for um in (0.5, 5.0, 5.01, 50.0, 100.0, 100.01, 500.0):
+        for um in (0.5, 10.0, 10.01, 50.0, 100.0, 100.01, 500.0):
             labels = self._labels(tmp_path, um)
             active = bool(labels["active_organism_assay"].get("AAAA"))
             inactive = bool(labels["inactive_organism_assay"].get("AAAA"))

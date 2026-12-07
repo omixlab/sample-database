@@ -1,12 +1,33 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="card p-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
+    <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
         <a href="/" class="btn btn-outline-secondary btn-sm" style="width: fit-content;">&larr; Back to Search</a>
-        <div class="d-flex gap-2">
+        <div class="d-flex gap-2 flex-wrap">
+            <button type="button" class="btn btn-outline-warning btn-sm"
+                    data-report-issue data-action="update" data-scope="record" data-field="" data-activity-id="" data-summary="">
+                &#9873; Comment / Report Issue
+            </button>
+            <button type="button" class="btn btn-outline-danger btn-sm"
+                    data-report-issue data-action="remove_peptide" data-scope="record" data-field="" data-activity-id="" data-summary="Suggest removal of peptide {{ peptide.entry_id }}">
+                Suggest Removal
+            </button>
             <a href="/search/peptide/{{ peptide.entry_id }}/json" target="_blank" class="btn btn-outline-primary btn-sm">Export JSON</a>
         </div>
     </div>
+
+    {% if request.query_params.get('issue_reported') %}
+    <div class="alert alert-success alert-dismissible fade show py-2 small" role="status">
+        Thank you — issue <strong>#{{ request.query_params.get('issue_reported') }}</strong> has been submitted to the administrators for review.
+        <button type="button" class="btn-close btn-sm" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+    {% endif %}
+    {% if request.query_params.get('issue_error') %}
+    <div class="alert alert-danger alert-dismissible fade show py-2 small" role="alert">
+        Could not submit issue: {{ request.query_params.get('issue_error') }}
+        <button type="button" class="btn-close btn-sm" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+    {% endif %}
     
     <h1 class="display-6 fw-bold mb-3"><span class="text-gradient">Peptide Entry Details: {{ peptide.entry_id }}</span></h1>
 
@@ -109,9 +130,23 @@
     <div class="row g-4 mt-2">
         <!-- Sequence and properties -->
         <div class="col-md-7">
-            <h3 class="h5 fw-bold mb-3">Sequence Information</h3>
-            <div class="bg-body-tertiary p-3 rounded font-monospace text-wrap mb-4" style="font-size: 1.25rem;">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h3 class="h5 fw-bold mb-0">Sequence Information</h3>
+                <button type="button" class="btn btn-link btn-sm text-muted text-decoration-none p-0"
+                        data-report-issue data-scope="metadata" data-field="sequence" data-activity-id="" data-summary="Record / metadata on {{ peptide.entry_id }}">
+                    &#9873; Report metadata issue
+                </button>
+            </div>
+            <div class="bg-body-tertiary p-3 rounded font-monospace text-wrap mb-3" style="font-size: 1.25rem;">
                 {{ peptide.sequence }}
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-4">
+                <span class="small text-muted text-uppercase fw-bold me-1">Analyze in:</span>
+                <a href="/targets/models?SAMPLE_ID={{ peptide.entry_id }}" class="btn btn-outline-primary btn-sm">Target Potency Models</a>
+                <a href="/annotate?SAMPLE_ID={{ peptide.entry_id }}" class="btn btn-outline-primary btn-sm">Annotate</a>
+                <a href="/admet?SAMPLE_ID={{ peptide.entry_id }}" class="btn btn-outline-primary btn-sm">ADMET</a>
+                <a href="/express?SAMPLE_ID={{ peptide.entry_id }}" class="btn btn-outline-primary btn-sm">Expression Wizard</a>
             </div>
             
             <h3 class="h5 fw-bold mb-3">SMILES Representation</h3>
@@ -160,7 +195,14 @@
                 </a>
                 <span class="badge bg-success-subtle text-success-emphasis p-2">Pfam curated</span>
                 {% else %}
+                {% if family.family_id and family.family_id.startswith('SAMPLE_FAM_') %}
+                <a href="/families/{{ family.family_id }}" class="badge bg-secondary p-2 text-decoration-none"
+                   title="View sequence logo and multiple sequence alignment for this family">
+                    {{ family.family_id }}
+                </a>
+                {% else %}
                 <span class="badge bg-secondary p-2">{{ family.family_id }}</span>
+                {% endif %}
                 <span class="badge bg-warning-subtle text-warning-emphasis p-2"
                       title="Grouped by near-identity in this project, not a curated family">
                     clustered here
@@ -266,7 +308,7 @@
             </div>
 
             {% if source_documents %}
-            <h3 class="h5 fw-bold mb-4">Source Documents</h3>
+            <h3 class="h5 fw-bold mb-4" id="source-documents">Source Documents</h3>
             <div class="d-flex flex-wrap gap-2 mb-4">
                 {% for doc in source_documents %}
                     <a href="{{ doc.url }}" target="_blank" rel="noopener noreferrer"
@@ -503,8 +545,8 @@
         <h4 class="h6 fw-bold mb-2">Family HMM hits</h4>
         <ul class="list-unstyled small mb-0">
             {% for h in annotation.hmm_hits %}
-            <li><a href="/families/{{ h.family_id }}" class="font-monospace">{{ h.family_id }}</a>
-                — E-value {{ "%.1e"|format(h.evalue) }}</li>
+            <li><a href="/families/{{ h.family_id }}" class="font-monospace fw-bold">{{ h.family_id }}</a>
+                — E-value {{ "%.1e"|format(h.evalue) }} <span class="text-muted">(view sequence logo &amp; alignment)</span></li>
             {% endfor %}
         </ul>
         {% endif %}
@@ -539,9 +581,36 @@
     <!-- Biological Activities Section -->
     {% if activities %}
     <div class="card bg-body-tertiary border-0 p-4 mt-4">
-        <h3 class="h5 fw-bold mb-3"><span class="text-gradient">Biological Activities</span></h3>
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <h3 class="h5 fw-bold mb-0"><span class="text-gradient">Biological Activities</span></h3>
+            <div class="d-flex gap-2 flex-wrap">
+                <a href="/submit?type=new_activity&entry_id={{ peptide.entry_id }}"
+                   class="btn btn-outline-success btn-sm">
+                    + Submit New Activity
+                </a>
+                <button type="button" class="btn btn-outline-warning btn-sm"
+                        data-report-issue data-action="update" data-scope="activity" data-field="" data-activity-id="" data-summary="General activity issue on {{ peptide.entry_id }}">
+                    &#9873; Report activity issue
+                </button>
+            </div>
+        </div>
         <div class="table-responsive">
             <table class="table table-hover align-middle rounded shadow-sm">
+                {% if record_review %}
+                <div class="alert alert-success py-2 small d-flex align-items-start gap-2 mb-3">
+                    <span class="fs-5 lh-1">&#10004;</span>
+                    <div>
+                        <strong>Checked against the source.</strong>
+                        Reviewed by {{ record_review.reviewers|join(", ") }} on
+                        {{ record_review.reviewed_at[:10] }}{% if record_review.n_edits %},
+                        with {{ record_review.n_edits }} correction{{ "" if record_review.n_edits == 1 else "s" }}
+                        applied{% endif %}.
+                        {% for note in record_review.notes %}
+                        <div class="fst-italic mt-1">{{ note }}</div>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
                 <thead>
                     <tr>
                         <th>Activity Group</th>
@@ -549,7 +618,9 @@
                         <th>Metric</th>
                         <th>Value</th>
                         <th>Unit</th>
+                        <th class="text-center" title="Records a curator checked against the source document">Verified</th>
                         <th>Source</th>
+                        <th class="text-end" title="Send a comment, suggest an update, or request removal of this activity">Feedback</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -579,30 +650,96 @@
                             {% endif %}
                         </td>
                         <td class="font-monospace text-muted">{{ act.unit or '' }}</td>
+                        <td class="text-center">
+                            {# Attribution is read from curation_reviews, which the curation
+                               commit materialises into the release, so it travels with a
+                               published copy rather than living on one curator's machine. #}
+                            {% set check = reviews.get(act.id|string) %}
+                            {% if check %}
+                            <span class="text-success fs-5" data-bs-toggle="tooltip"
+                                  title="Verified by {{ check.reviewers|join(', ') }} on {{ check.reviewed_at[:10] }}{% if check.n_edits %} · {{ check.n_edits }} correction{{ '' if check.n_edits == 1 else 's' }}{% endif %}"
+                                  aria-label="Verified by {{ check.reviewers|join(', ') }}">&#10004;</span>
+                            {% endif %}
+                        </td>
                         <td class="small">
-                            {# Only DBAASP ties a paper to an individual measurement. Where that
-                               link exists it is shown here; where it does not, the database the
-                               row was copied from is named, which is the provenance that source
-                               actually supports -- rather than a peptide-level citation dressed
-                               up as evidence for this specific measurement. #}
+                            {# Display measurement-level literature/patent references and/or external database provenance. #}
                             {% if act.references %}
                                 {% for ref in act.references %}
-                                <a href="{{ ref.url }}" target="_blank" rel="noopener noreferrer"
-                                   class="badge bg-primary-subtle text-primary-emphasis text-decoration-none mb-1"
-                                   title="{{ ref.apa }}">
-                                    {% if ref.pmid %}PMID {{ ref.pmid }}{% else %}DOI{% endif %}
-                                </a>
+                                    {% if ref.patent_url %}
+                                    <a href="{{ ref.patent_url }}" target="_blank" rel="noopener noreferrer"
+                                       class="badge bg-info-subtle text-info-emphasis border border-info-subtle text-decoration-none mb-1 d-inline-flex align-items-center gap-1 shadow-sm"
+                                       title="{{ ref.apa or ('Patent ' ~ ref.patent_id) }}">
+                                        <span>Patent {{ ref.patent_id }}</span>
+                                        <span style="font-size: 0.8em; opacity: 0.75;" aria-hidden="true">&#8599;</span>
+                                    </a>
+                                    {% else %}
+                                        {% if ref.doi_url %}
+                                        <a href="{{ ref.doi_url }}" target="_blank" rel="noopener noreferrer"
+                                           class="badge bg-primary-subtle text-primary-emphasis text-decoration-none mb-1 d-inline-flex align-items-center gap-1 shadow-sm"
+                                           title="{{ ref.apa or ('DOI: ' ~ ref.doi) }}">
+                                            <span>DOI</span>
+                                            <span style="font-size: 0.8em; opacity: 0.75;" aria-hidden="true">&#8599;</span>
+                                        </a>
+                                        {% endif %}
+                                        {% if ref.pmid_url %}
+                                        <a href="{{ ref.pmid_url }}" target="_blank" rel="noopener noreferrer"
+                                           class="badge bg-primary-subtle text-primary-emphasis text-decoration-none mb-1 d-inline-flex align-items-center gap-1 shadow-sm"
+                                           title="{{ ref.apa or ('PMID: ' ~ ref.pmid) }}">
+                                            <span>PMID {{ ref.pmid }}</span>
+                                            <span style="font-size: 0.8em; opacity: 0.75;" aria-hidden="true">&#8599;</span>
+                                        </a>
+                                        {% endif %}
+                                        {% if not ref.doi_url and not ref.pmid_url and ref.url and ref.url != 'None' %}
+                                        <a href="{{ ref.url }}" target="_blank" rel="noopener noreferrer"
+                                           class="badge bg-primary-subtle text-primary-emphasis text-decoration-none mb-1 d-inline-flex align-items-center gap-1 shadow-sm"
+                                           title="{{ ref.apa or ref.title or ref.url }}">
+                                            <span>{{ ref.label or 'Paper' }}</span>
+                                            <span style="font-size: 0.8em; opacity: 0.75;" aria-hidden="true">&#8599;</span>
+                                        </a>
+                                        {% endif %}
+                                    {% endif %}
                                 {% endfor %}
-                            {% elif act.origin_url %}
-                                <a href="{{ act.origin_url }}" target="_blank" rel="noopener noreferrer"
-                                   class="badge bg-secondary-subtle text-secondary-emphasis text-decoration-none"
-                                   title="Copied from {{ act.origin }}; that source does not cite a paper for this individual measurement. Opens the {{ 'exact record' if act.source_accession else "source database's home page" }}.">{{ act.origin }} ↗</a>
-                            {% elif act.origin %}
-                                <span class="badge bg-secondary-subtle text-secondary-emphasis"
-                                      title="Copied from {{ act.origin }}; that source does not cite a paper for this individual measurement.">{{ act.origin }}</span>
-                            {% else %}
+                            {% endif %}
+                            {% if act.origin_url and act.origin_url != 'None' and act.origin and act.origin != 'SAMPLE extraction' %}
+                                <a href="{{ act.origin_url }}" {% if not act.origin_url.startswith('#') %}target="_blank" rel="noopener noreferrer"{% endif %}
+                                   class="badge bg-secondary-subtle text-secondary-emphasis text-decoration-none d-inline-flex align-items-center gap-1 mb-1 shadow-sm"
+                                   title="Copied from {{ act.origin }}{% if act.source_accession %} ({{ act.source_accession }}){% endif %}; opens the exact record.">
+                                    <span>{{ act.origin }}</span>
+                                    <span style="font-size: 0.8em; opacity: 0.75;" aria-hidden="true">&#8599;</span>
+                                </a>
+                            {% elif act.origin and not act.references and act.origin != 'SAMPLE extraction' %}
+                                <span class="badge bg-secondary-subtle text-secondary-emphasis mb-1"
+                                      title="Copied from {{ act.origin }}">{{ act.origin }}</span>
+                            {% elif not act.references and not act.origin_url %}
                                 <span class="text-muted" title="No measurement-level citation; see the references below.">&mdash;</span>
                             {% endif %}
+                        </td>
+                        <td class="text-end text-nowrap">
+                            {% set act_summary = ((act.activity_group|capitalize ~ ' · ') if act.activity_group else '') ~ (act.target_organism or '') ~ ((' · ' ~ (act.activity_type or '') ~ ' ' ~ (act.value if act.value is not none else '') ~ ' ' ~ (act.unit or '')) if (act.activity_type or act.value is not none) else '') %}
+                            <div class="btn-group btn-group-sm" role="group" aria-label="Activity feedback">
+                                <button type="button"
+                                        class="btn btn-outline-secondary py-0 px-2"
+                                        title="Send a comment about this activity to administrators"
+                                        data-report-issue
+                                        data-action="comment"
+                                        data-scope="activity"
+                                        data-field=""
+                                        data-activity-id="{{ act.id }}"
+                                        data-summary="{{ act_summary }}">
+                                    Comment
+                                </button>
+                                <button type="button"
+                                        class="btn btn-outline-warning py-0 px-2"
+                                        title="Suggest an update or removal of this activity"
+                                        data-report-issue
+                                        data-action="update"
+                                        data-scope="activity"
+                                        data-field=""
+                                        data-activity-id="{{ act.id }}"
+                                        data-summary="{{ act_summary }}">
+                                    &#9873;
+                                </button>
+                            </div>
                         </td>
                     </tr>
                     {% endfor %}
@@ -1007,5 +1144,333 @@
             `Markers: ● general · ▲ glycine · ■ proline / pre-proline.`;
     }
 })();
+</script>
+
+<!-- Comment / Issue / Removal Modal -->
+<div class="modal fade" id="reportIssueModal" tabindex="-1" aria-labelledby="reportIssueModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+            <form id="reportIssueForm" method="post" action="/search/peptide/{{ peptide.entry_id }}/report-issue">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold" id="reportIssueModalLabel">
+                        Notify Administrators &mdash; <span class="font-monospace">{{ peptide.entry_id }}</span>
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3">
+                        Send a comment on a specific activity, suggest an update to a record or metadata field,
+                        or recommend removing an erroneous activity or peptide entry.
+                    </p>
+
+                    <div id="reportIssueTargetBanner" class="alert alert-warning py-2 small d-none mb-3">
+                        <strong class="me-1">Target item:</strong>
+                        <span id="reportIssueTargetText"></span>
+                    </div>
+
+                    <div id="reportIssueFeedback" class="alert d-none py-2 small mb-3" role="status"></div>
+
+                    <input type="hidden" name="activity_id" id="reportIssueActivityId" value="">
+                    <input type="hidden" name="target_summary" id="reportIssueTargetSummary" value="">
+                    {# Honeypot field: hidden from human visitors; filled by form bots. #}
+                    <div class="d-none" aria-hidden="true">
+                        <label for="reportIssueWebsite">Website</label>
+                        <input type="text" id="reportIssueWebsite" name="website" tabindex="-1" autocomplete="off">
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small text-muted text-uppercase fw-bold d-block">Submission Type</label>
+                        <div class="btn-group w-100 flex-wrap" role="group" aria-label="Submission type">
+                            <input type="radio" class="btn-check" name="action_type" id="actTypeComment" value="comment" autocomplete="off">
+                            <label class="btn btn-outline-info btn-sm" for="actTypeComment">Comment for Admins</label>
+
+                            <input type="radio" class="btn-check" name="action_type" id="actTypeUpdate" value="update" autocomplete="off" checked>
+                            <label class="btn btn-outline-primary btn-sm" for="actTypeUpdate">Suggest Update</label>
+
+                            <input type="radio" class="btn-check" name="action_type" id="actTypeRemoveAct" value="remove_activity" autocomplete="off">
+                            <label class="btn btn-outline-danger btn-sm" for="actTypeRemoveAct">Remove Activity</label>
+
+                            <input type="radio" class="btn-check" name="action_type" id="actTypeRemovePep" value="remove_peptide" autocomplete="off">
+                            <label class="btn btn-outline-danger btn-sm" for="actTypeRemovePep">Remove Peptide</label>
+                        </div>
+                    </div>
+
+                    <div class="row g-3 mb-3" id="reportIssueScopeRow">
+                        <div class="col-md-6">
+                            <label for="reportIssueScope" class="form-label small text-muted text-uppercase fw-bold">Target Category</label>
+                            <select class="form-select" id="reportIssueScope" name="scope" required>
+                                <option value="record">Peptide Record (sequence / identity / duplicate)</option>
+                                <option value="metadata">Metadata (name / source organism / SMILES / reference)</option>
+                                <option value="activity">Biological Activity (value / unit / target / metric)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="reportIssueField" class="form-label small text-muted text-uppercase fw-bold">Specific Field (optional)</label>
+                            <select class="form-select" id="reportIssueField" name="field_name"></select>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="reportIssueDescription" class="form-label small text-muted text-uppercase fw-bold" id="reportIssueDescLabel">
+                            Details / Comment <span class="text-danger">*</span>
+                        </label>
+                        <textarea class="form-control" id="reportIssueDescription" name="description" rows="4"
+                                  maxlength="4000" required
+                                  placeholder="Explain the discrepancy or share your comment for the administrators."></textarea>
+                    </div>
+
+                    <div class="mb-3" id="reportIssueSuggestedRow">
+                        <label for="reportIssueSuggested" class="form-label small text-muted text-uppercase fw-bold" id="reportIssueSuggestedLabel">
+                            Suggested Update / Supporting DOI (optional)
+                        </label>
+                        <input type="text" class="form-control" id="reportIssueSuggested" name="suggested_value"
+                               maxlength="1000"
+                               placeholder="e.g., 4 ug/mL (DOI: 10.1021/...)">
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label for="reportIssueName" class="form-label small text-muted text-uppercase fw-bold">Your Name (optional)</label>
+                            <input type="text" class="form-control" id="reportIssueName" name="reporter_name" maxlength="128">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="reportIssueEmail" class="form-label small text-muted text-uppercase fw-bold">Your Email (optional)</label>
+                            <input type="email" class="form-control" id="reportIssueEmail" name="reporter_email" maxlength="255"
+                                   placeholder="Only visible to admins for follow-up">
+                        </div>
+                    </div>
+
+                    <div class="mb-2" id="reportIssueCaptchaBox">
+                        {% if turnstile_site_key %}
+                        <label class="form-label small text-muted text-uppercase fw-bold d-block">
+                            Human Verification <span class="text-danger">*</span>
+                        </label>
+                        <div id="reportIssueTurnstile" class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}"></div>
+                        {% elif not turnstile_bypassed %}
+                        <div class="alert alert-secondary py-2 small mb-0">
+                            <strong>Verification required:</strong> Submissions are currently disabled because
+                            <code>CLOUDFLARE_TURNSTILE_KEY</code> / <code>CLOUDFLARE_TURNSTILE_SECRET</code> are not configured on this server.
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+                    <button type="submit" class="btn btn-gradient btn-sm" id="reportIssueSubmitBtn">Submit to Administrators</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+{% if turnstile_site_key %}
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+{% endif %}
+
+<script>
+    // Bootstrap tooltips are opt-in, and the verified marks rely on them to name the reviewer.
+    document.addEventListener("DOMContentLoaded", () => {
+        document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(
+            (el) => new bootstrap.Tooltip(el));
+
+        const modalEl = document.getElementById("reportIssueModal");
+        const formEl = document.getElementById("reportIssueForm");
+        if (!modalEl || !formEl) return;
+
+        const scopeEl = document.getElementById("reportIssueScope");
+        const fieldEl = document.getElementById("reportIssueField");
+        const actIdEl = document.getElementById("reportIssueActivityId");
+        const summaryEl = document.getElementById("reportIssueTargetSummary");
+        const bannerEl = document.getElementById("reportIssueTargetBanner");
+        const bannerTextEl = document.getElementById("reportIssueTargetText");
+        const feedbackEl = document.getElementById("reportIssueFeedback");
+        const submitBtn = document.getElementById("reportIssueSubmitBtn");
+        const descLabel = document.getElementById("reportIssueDescLabel");
+        const descInput = document.getElementById("reportIssueDescription");
+        const suggestedLabel = document.getElementById("reportIssueSuggestedLabel");
+        const hasTurnstile = Boolean(document.getElementById("reportIssueTurnstile"));
+
+        const FIELD_OPTIONS = {
+            record: [
+                ["", "General record issue"],
+                ["sequence", "Peptide sequence"],
+                ["duplicate", "Duplicate entry"],
+                ["Biological_Activity", "Biological activity summary"],
+                ["other", "Other"],
+            ],
+            metadata: [
+                ["", "General metadata issue"],
+                ["peptide_name", "Peptide name / synonym"],
+                ["source_organism", "Source organism"],
+                ["SMILES", "SMILES representation"],
+                ["source", "Source database / provenance"],
+                ["Reference", "Literature / patent reference"],
+                ["modifications", "Chemical modifications / topology"],
+                ["family", "Family / Pfam / GO annotation"],
+                ["other", "Other"],
+            ],
+            activity: [
+                ["", "General activity issue"],
+                ["value", "Activity value"],
+                ["unit", "Activity unit"],
+                ["target_organism", "Target organism / cell line"],
+                ["activity_type", "Activity metric (MIC, IC50, etc.)"],
+                ["activity_group", "Activity group (antibacterial, etc.)"],
+                ["reference", "Source citation / provenance"],
+                ["duplicate", "Duplicate or spurious activity"],
+                ["other", "Other"],
+            ],
+        };
+
+        function populateFields(scope, selectedValue) {
+            const opts = FIELD_OPTIONS[scope] || FIELD_OPTIONS.record;
+            fieldEl.innerHTML = "";
+            opts.forEach(([val, label]) => {
+                const o = document.createElement("option");
+                o.value = val;
+                o.textContent = label;
+                if (val === selectedValue) o.selected = true;
+                fieldEl.appendChild(o);
+            });
+        }
+
+        function updateBanner() {
+            const txt = summaryEl.value.trim();
+            if (txt) {
+                bannerTextEl.textContent = txt + (actIdEl.value ? ` (Activity #${actIdEl.value})` : "");
+                bannerEl.classList.remove("d-none");
+            } else {
+                bannerEl.classList.add("d-none");
+            }
+        }
+
+        function selectedAction() {
+            const checked = formEl.querySelector('input[name="action_type"]:checked');
+            return checked ? checked.value : "update";
+        }
+
+        function syncActionUI() {
+            const act = selectedAction();
+            if (act === "comment") {
+                descLabel.innerHTML = 'Comment for Administrators <span class="text-danger">*</span>';
+                descInput.placeholder = "Add a note, caveat, or context about this activity or peptide...";
+                suggestedLabel.textContent = "Reference / Supporting DOI (optional)";
+            } else if (act === "remove_activity") {
+                scopeEl.value = "activity";
+                populateFields("activity", fieldEl.value);
+                descLabel.innerHTML = 'Reason for Suggesting Activity Removal <span class="text-danger">*</span>';
+                descInput.placeholder = "Explain why this activity measurement should be removed (e.g., duplicate, misread table, wrong organism)...";
+                suggestedLabel.textContent = "Supporting Source / DOI (optional)";
+            } else if (act === "remove_peptide") {
+                scopeEl.value = "record";
+                populateFields("record", fieldEl.value);
+                actIdEl.value = "";
+                if (!summaryEl.value.trim()) {
+                    summaryEl.value = "Suggest removal of peptide {{ peptide.entry_id }}";
+                }
+                updateBanner();
+                descLabel.innerHTML = 'Reason for Suggesting Peptide Removal <span class="text-danger">*</span>';
+                descInput.placeholder = "Explain why this peptide record should be removed (e.g., non-peptide sequence, false extraction, duplicate)...";
+                suggestedLabel.textContent = "Duplicate Entry ID or Source DOI (optional)";
+            } else {
+                descLabel.innerHTML = 'What should be updated? <span class="text-danger">*</span>';
+                descInput.placeholder = "Explain the discrepancy (e.g., MIC in Table 2 is 4 ug/mL, not 40 uM; or sequence is missing a C-terminal residue).";
+                suggestedLabel.textContent = "Suggested Corrected Value / DOI (optional)";
+            }
+        }
+
+        formEl.querySelectorAll('input[name="action_type"]').forEach((radio) => {
+            radio.addEventListener("change", syncActionUI);
+        });
+
+        scopeEl.addEventListener("change", () => {
+            populateFields(scopeEl.value, "");
+            if (scopeEl.value !== "activity") {
+                actIdEl.value = "";
+                summaryEl.value = "";
+                updateBanner();
+            }
+        });
+
+        document.querySelectorAll("[data-report-issue]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const action = btn.getAttribute("data-action") || "update";
+                const scope = btn.getAttribute("data-scope") || "record";
+                const field = btn.getAttribute("data-field") || "";
+                const actId = btn.getAttribute("data-activity-id") || "";
+                const summary = (btn.getAttribute("data-summary") || "").trim();
+
+                formEl.reset();
+                feedbackEl.className = "alert d-none py-2 small mb-3";
+                feedbackEl.textContent = "";
+                submitBtn.disabled = false;
+                submitBtn.textContent = "Submit to Administrators";
+
+                const radio = formEl.querySelector(`input[name="action_type"][value="${action}"]`);
+                if (radio) radio.checked = true;
+
+                scopeEl.value = scope;
+                populateFields(scope, field);
+                actIdEl.value = actId;
+                summaryEl.value = summary;
+                updateBanner();
+                syncActionUI();
+
+                if (hasTurnstile && window.turnstile && typeof window.turnstile.reset === "function") {
+                    try { window.turnstile.reset(); } catch (_) {}
+                }
+
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            });
+        });
+
+        formEl.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            feedbackEl.className = "alert d-none py-2 small mb-3";
+
+            const fd = new FormData(formEl);
+            const turnstileToken = String(fd.get("cf-turnstile-response") || "").trim();
+            if (hasTurnstile && !turnstileToken) {
+                feedbackEl.className = "alert alert-danger py-2 small mb-3";
+                feedbackEl.textContent = "Please complete the Cloudflare Turnstile verification before submitting.";
+                return;
+            }
+
+            submitBtn.disabled = true;
+            submitBtn.textContent = "Submitting...";
+            try {
+                const body = new URLSearchParams(fd);
+                const resp = await fetch(formEl.action, {
+                    method: "POST",
+                    headers: {
+                        "Accept": "application/json",
+                        "X-Requested-With": "fetch",
+                        "Content-Type": "application/x-www-form-urlencoded",
+                    },
+                    body,
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) {
+                    throw new Error(data.detail || "Could not submit your feedback.");
+                }
+                feedbackEl.className = "alert alert-success py-2 small mb-3";
+                feedbackEl.textContent = data.message || "Thank you — your submission has been sent to the administrators.";
+                descInput.value = "";
+                document.getElementById("reportIssueSuggested").value = "";
+                submitBtn.textContent = "Submitted";
+                if (hasTurnstile && window.turnstile && typeof window.turnstile.reset === "function") {
+                    try { window.turnstile.reset(); } catch (_) {}
+                }
+            } catch (err) {
+                feedbackEl.className = "alert alert-danger py-2 small mb-3";
+                feedbackEl.textContent = err.message || "Unexpected error while submitting.";
+                submitBtn.disabled = false;
+                submitBtn.textContent = "Submit to Administrators";
+                if (hasTurnstile && window.turnstile && typeof window.turnstile.reset === "function") {
+                    try { window.turnstile.reset(); } catch (_) {}
+                }
+            }
+        });
+    });
 </script>
 {% endblock %}

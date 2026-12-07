@@ -100,11 +100,93 @@ AD_K_NEIGHBORS: int = 5
 
 
 #: A peptide counts as active on a quantitative assay when its reported concentration, converted to
-#: micromolar, is below this bar. One literature-grounded criterion, applied uniformly after unit
-#: conversion, rather than a different cutoff per assay's native unit -- "has a recorded MIC" or
-#: "has a recorded IC50" says nothing about potency on its own; this is what makes "active" mean
-#: something.
-ACTIVITY_THRESHOLD_UM: float = 5.0
+#: micromolar, is below this bar. One criterion, applied uniformly after unit conversion, rather
+#: than a different cutoff per assay's native unit -- "has a recorded MIC" or "has a recorded IC50"
+#: says nothing about potency on its own; this is what makes "active" mean something.
+#:
+#: 10 uM, raised from an earlier 5 uM. There is no field-wide standard, but two independent
+#: conventions converge here once expressed in molar terms: the QMAP benchmark tiers peptides as
+#: high-potency below 10 uM, intermediate 10-100 uM and low-potency at or above 100 uM, and
+#: HydrAMP's active label of MIC <= 10^1.5 ug/mL is ~10.7 uM for a typical 3 kDa peptide. Paired
+#: with :data:`INACTIVE_THRESHOLD_UM` at 100 uM, the three bands below therefore reproduce QMAP's
+#: tiers exactly, which makes them citable rather than chosen.
+#:
+#: It also lands near this corpus's centre of mass instead of in a tail: across 66,877
+#: peptide-target-assay medians the median is 14.03 uM (IQR 4.65-44.04), so 10 uM calls 42.2% of
+#: measured pairs active where 5 uM called 26.6%. Going further -- 25 or 50 uM -- would label 63%
+#: and 77% of everything ever tested active, and 50 uM sits above the upper quartile, so the label
+#: would stop discriminating.
+ACTIVITY_THRESHOLD_UM: float = 10.0
+
+#: Upper concentration bound, in micromolar, for a measurement to put its peptide INTO the
+#: analysis at all -- regression target and classification task alike. Above this a reported MIC
+#: is not a potency so much as a statement that the assay found none: it is the highest
+#: concentration someone bothered to test, and its magnitude reflects the plate layout rather than
+#: the peptide. Regressing on those teaches a model to reproduce experimental ceilings, and
+#: counting them as classification negatives asserts an inactivity the assay never established --
+#: it only ever showed that nothing happened by the time the plate ran out.
+#:
+#: A peptide with no measurement inside this window is dropped from the task rather than labelled,
+#: the same conservatism :func:`_class_inactive_for` already applies to a peptide active in some
+#: other class: absence of evidence is not turned into a negative.
+ANALYSIS_MAX_UM: float = 500.0
+
+#: Potency classes, in ASCENDING order of potency, with the inclusive upper micromolar bound of
+#: each. The integer label is the index, so a larger label always means a more potent peptide and
+#: the encoding can be read ordinally as well as categorically.
+#:
+#: These are the standard AMP activity classes: highly active at or below 10 uM (the band drug
+#: discovery and ML classification work from), active to 25 uM (general AMP literature), moderate
+#: 25-100 uM, and inactive above 100 uM. The moderate band is the reason to do this at all --
+#: under a binary bar it is either discarded or asserted to be inactive, and across this corpus
+#: that band is 63% of measured pairs at the 10 uM bar. A four-class target keeps it, as itself.
+ACTIVITY_CLASSES: Tuple[Tuple[str, float], ...] = (
+    ("inactive", float("inf")),
+    ("moderate", 100.0),
+    ("active", 25.0),
+    ("highly_active", 10.0),
+)
+
+#: Minimum rows a single potency class needs for a multi-class task to be built. A class with a
+#: handful of members cannot be learned or validated, and silently training on it produces a model
+#: whose macro-averaged metrics are dominated by noise from the smallest class.
+MIN_PER_ACTIVITY_CLASS: int = 25
+
+#: Whether to clean each classification task's TRAINING split with Tomek links before fitting.
+#:
+#: A Tomek link is a pair of opposite-class points that are each other's nearest neighbour: the
+#: two sit closer to one another than to anything else, so at least one of them is either noise or
+#: borderline. Dropping the majority-class member of every such pair widens the gap between the
+#: classes exactly where they interpenetrate, which is where a decision threshold has to live.
+#:
+#: It is a complement to :data:`scale_pos_weight`, not a substitute. Class weighting rescales the
+#: LOSS so a rare positive counts for more; it does nothing about majority points sitting on top
+#: of the minority class, which is what flattens the precision-recall curve near the boundary.
+#: Tomek removes those points. Weighting is then recomputed on what survives.
+USE_TOMEK_LINKS: bool = True
+
+#: Cap on how many majority-class training rows may remain per minority row, or ``None`` to skip
+#: random undersampling. Applied AFTER Tomek cleaning and BEFORE the class weight is computed.
+#:
+#: The three measures do different jobs and are deliberately stacked rather than chosen between.
+#: Tomek removes the majority points sitting on the boundary, which is a cleaning step and barely
+#: changes the ratio (well under 1% of rows at this prevalence). Undersampling attacks the ratio
+#: itself, which is what the boundary-insensitive bulk of the majority class contributes.
+#: :data:`scale_pos_weight` then corrects whatever imbalance is left in the loss.
+#:
+#: 10:1 rather than 1:1 on purpose. Driving the ratio to parity would discard roughly 95% of the
+#: negatives on a typical task here, and those negatives are not noise -- the decoy pool is the
+#: evidence that distinguishes a real peptide from a shuffled sequence, and a model that has seen
+#: few of them loses exactly the discrimination the task is for. A 10:1 cap removes the bulk while
+#: leaving a negative class an order of magnitude larger than the positive one.
+UNDERSAMPLE_MAJORITY_RATIO: Optional[float] = 10.0
+
+#: Value operators that make a measurement a BOUND rather than a point estimate. A record reading
+#: ">512" says the peptide was inactive at the highest concentration tested; stored as 512 it
+#: becomes a potency, and under an ANALYSIS_MAX_UM filter a bound like ">64" or ">50" passes the
+#: cut and enters training as though it were potent. "~" and "=" are kept: approximately-5 is a
+#: point estimate with error bars, not a bound.
+CENSORING_OPERATORS: Tuple[str, ...] = (">", ">=", "<", "<=")
 
 #: The bar BELOW which a measured peptide is not a negative either. Potency is three bands, not
 #: two: high (<= ACTIVITY_THRESHOLD_UM), low (between the two bars) and inactive (> this).
@@ -344,7 +426,9 @@ def _label_lookup(activities_csv: str,
     from sample.cell_lines import build_cell_line_categories, clean_cell_line_name
     from sample.concentration import concentration_conversions
 
-    empty = {"groups": {}, "assays": {}, "organisms": {}, "cell_lines": {}, "cell_categories": {},
+    empty = {"analysis_window": set(),
+             "activity_class_organism_assay": {}, "activity_class_cell_line_assay": {},
+             "groups": {}, "assays": {}, "organisms": {}, "cell_lines": {}, "cell_categories": {},
              "active_organism_assay": {}, "active_cell_line_assay": {},
              "active_cell_category_assay": {}, "active_no_target_assay": {},
              "potency_organism_assay": {}, "potency_cell_line_assay": {},
@@ -368,6 +452,21 @@ def _label_lookup(activities_csv: str,
         "active_cell_category_assay": {}, "active_no_target_assay": {},
         "potency_organism_assay": {}, "potency_cell_line_assay": {},
         "potency_cell_category_assay": {}, "potency_no_target_assay": {},
+        # Regression-eligible subset of the above: uncensored, and at or below ANALYSIS_MAX_UM.
+        # Kept SEPARATE rather than filtered in place because classification reads the same
+        # potency lists to decide which peptides were measured and missed the activity bar, and
+        # those are precisely the records a regression filter removes.
+        "reg_potency_organism_assay": {}, "reg_potency_cell_line_assay": {},
+        "reg_potency_no_target_assay": {},
+        # Sequences with at least one uncensored measurement at or below ANALYSIS_MAX_UM. The
+        # class-level axis (e.g. antibacterial/general/any) is keyed on mere PRESENCE in a
+        # target_group, which says a peptide was tested and nothing about what was found; this is
+        # what narrows it to peptides the data actually places inside the analysis window.
+        "analysis_window": set(),
+        # Per-(peptide, target, assay) potency CLASS contributions, reduced to one class per pair
+        # by the median pass below. Separate from the active/inactive sets, which answer a binary
+        # question and discard the middle.
+        "activity_class_organism_assay": {}, "activity_class_cell_line_assay": {},
         "inactive_organism_assay": {}, "inactive_cell_line_assay": {},
         "inactive_cell_category_assay": {}, "inactive_no_target_assay": {}}
     for column, key in (("target_group", "groups"), ("activity_type", "assays"),
@@ -408,7 +507,12 @@ def _label_lookup(activities_csv: str,
     # potency, so a peptide's classification reflects all of its repeat measurements together.
     needed = {"sequence", "activity_type", "value_lower", "activity_unit"}
     if needed <= set(df.columns):
-        cols = list(needed) + [c for c in ("target_organism", "target_cell_line")
+        # value_operator carries the censoring. It is OPTIONAL here on purpose: release data
+        # predating the operator fix does not have it, and this must still read that data rather
+        # than silently train on nothing. value_raw is read for the same reason -- it kept the
+        # operator all along, even in vintages where value_operator was dropped.
+        cols = list(needed) + [c for c in ("target_organism", "target_cell_line",
+                                           "value_operator", "value_raw")
                                if c in df.columns]
         sub = df[cols].dropna(subset=list(needed))
         for row in sub.itertuples(index=False):
@@ -444,6 +548,16 @@ def _label_lookup(activities_csv: str,
 
             if potency is not None:
                 out[potency_key].setdefault(seq_key, {}).setdefault(pair, []).append(potency)
+                class_key = "activity_class_" + potency_key[len("potency_"):]
+                contribution = _activity_class_contribution(row, um)
+                if contribution is not None and class_key in out:
+                    out[class_key].setdefault(seq_key, {}).setdefault(pair, []).append(contribution)
+
+                reg_key = "reg_" + potency_key
+                if not _is_censored(row) and um <= ANALYSIS_MAX_UM:
+                    out["analysis_window"].add(seq_key)
+                    if reg_key in out:
+                        out[reg_key].setdefault(seq_key, {}).setdefault(pair, []).append(potency)
 
     # Classification activity is decided on the MEDIAN of a peptide's repeat measurements for the
     # same (target, assay) pair -- grouped by sequence, exactly as the regression target already
@@ -457,6 +571,16 @@ def _label_lookup(activities_csv: str,
     # comparing the median POTENCY against the threshold's own potency equivalent is exactly
     # equivalent to comparing a median MICROMOLAR value against ACTIVITY_THRESHOLD_UM, without a
     # second, lossy round trip through the conversion.
+    # One class per (peptide, target, assay), the median across that pair's repeat measurements.
+    # Median rather than mode: the classes are ordinal, so for readings that disagree the middle
+    # band is the honest answer rather than whichever class happens to appear most often. Rounded
+    # DOWN at a .5 tie (np.floor), so a peptide split evenly between two bands is assigned the
+    # less potent one -- the same conservatism applied everywhere else here.
+    for class_key in ("activity_class_organism_assay", "activity_class_cell_line_assay"):
+        for seq_key, pairs in out.get(class_key, {}).items():
+            for pair, values in list(pairs.items()):
+                pairs[pair] = int(np.floor(np.median(values)))
+
     threshold_potency = -np.log10(ACTIVITY_THRESHOLD_UM * 1e-6)
     # Potency is a DECREASING function of concentration, so the inactive bar -- a HIGHER
     # micromolar value -- is a LOWER potency. A median below this is > INACTIVE_THRESHOLD_UM.
@@ -574,7 +698,9 @@ class TaskSpec(NamedTuple):
         is restricted to one target organism, one cell line, or neither.
     :param assay_type: Assay the task is restricted to, e.g. ``MIC``; ``any`` when unrestricted.
     :param target: The specific organism or cell line, when `scope` is not ``general``.
-    :param task: Learning task -- ``classification`` (real peptide vs. decoy) or ``regression``
+    :param task: Learning task -- ``classification`` (real peptide vs. decoy), ``multiclass``
+        (which potency band a measured peptide falls in -- see :data:`ACTIVITY_CLASSES`) or
+        ``regression``
         (predict the continuous potency of a real peptide). It is the last namespace segment, so a
         given assay can carry both a ``.../mic/classification`` and a ``.../mic/regression`` model
         side by side.
@@ -754,7 +880,8 @@ def build_tasks(df: pd.DataFrame, activities_csv: str,
         """
         return seqs.map(lambda s, v=group_value: (v in labels["groups"].get(s, ())
                                                   and s in any_inactive
-                                                  and s not in any_active))
+                                                  and s not in any_active
+                                                  and _in_window(s)))
 
     def _measured_inactive_for(potency: Dict[str, Dict[Any, List[float]]],
                                active: Dict[str, set], key: Any,
@@ -783,10 +910,30 @@ def build_tasks(df: pd.DataFrame, activities_csv: str,
     # hemolysis, systemic toxicity, and qualitative measurements that resolve to none of the five
     # recognized classes), not a coherent class of its own, so it is excluded here; its real signal
     # is what feeds the hemolysis and toxicity tasks below instead.
+    # Peptides the measurements place inside the analysis window.
+    #
+    # An empty window is ambiguous and the two cases need opposite handling: it means either that
+    # there was no activity data to read at all, or that every measurement fell OUTSIDE the
+    # window. Treating both as "do not filter" disables the window precisely when it is doing its
+    # job -- a task whose every reading sat above ANALYSIS_MAX_UM would come back fully labelled.
+    # The presence of any recorded potency distinguishes them.
+    window = labels.get("analysis_window") or set()
+    measurements_seen = any(labels.get(key) for key in
+                            ("potency_organism_assay", "potency_cell_line_assay",
+                             "potency_cell_category_assay", "potency_no_target_assay"))
+
+    def _in_window(s: str) -> bool:
+        # No measurements anywhere: nothing to filter on, so the window is not applied. Otherwise
+        # it is applied strictly, including when that leaves the task empty.
+        return (s in window) if measurements_seen else True
+
     for value, _ in sorted(_counts(labels["groups"]).items(), key=lambda kv: -kv[1]):
         if value == "other":
             continue
-        mask = seqs.map(lambda s, v=value: v in labels["groups"].get(s, ()))
+        # Presence in the class AND a measurement at or below ANALYSIS_MAX_UM. A peptide whose
+        # every reading sat above the window -- or was a bound like ">512" -- is dropped from this
+        # task rather than asserted to be either active or inactive.
+        mask = seqs.map(lambda s, v=value: v in labels["groups"].get(s, ()) and _in_window(s))
         if int(mask.sum()) >= min_task_examples:
             inactive = _class_inactive_for(value)
             tasks.append(TaskSpec(value, "general", "any", "", "classification",
@@ -805,9 +952,24 @@ def build_tasks(df: pd.DataFrame, activities_csv: str,
         y[values.notna().values] = values[values.notna()].values
         return y
 
+    def _multiclass_labels_for(classes: Dict[str, Dict[Any, int]], key: Any) -> pd.Series:
+        # The potency class for real peptides that have one for this exact (target, assay); NaN
+        # for everyone else, DECOYS INCLUDED. A shuffled sequence has no measured potency, so it
+        # has no class -- and folding decoys in as a fifth "not a real peptide" class would answer
+        # a different question. Realness is trivially separable here (an ESM-2 block scores 0.9999
+        # on it), so that class would dominate every macro-averaged metric while teaching the
+        # model nothing about potency.
+        y = pd.Series(np.nan, index=df.index, dtype=float)
+        values = seqs.map(lambda s: float(classes[s][key])
+                          if s in classes and key in classes[s] else np.nan)
+        y[values.notna().values] = values[values.notna()].values
+        return y
+
     def _add_target_assay_tasks(scope: str, active: Dict[str, set],
                                 potency: Dict[str, Dict[Any, List[float]]], threshold: int,
-                                inactive_map: Optional[Dict[str, set]] = None) -> None:
+                                inactive_map: Optional[Dict[str, set]] = None,
+                                reg_potency: Optional[Dict[str, Dict[Any, List[float]]]] = None,
+                                classes: Optional[Dict[str, Dict[Any, int]]] = None) -> None:
         # One task per (target, assay) pair actually present, e.g. "active against E. coli by MIC"
         # and "active against E. coli by MBC" are different questions with different answers, and
         # pooling either across assays or across targets would blur both -- for the regression
@@ -822,20 +984,40 @@ def build_tasks(df: pd.DataFrame, activities_csv: str,
                 tasks.append(TaskSpec("general", scope, assay, target, "classification",
                                       _labels_for(mask, inactive),
                                       int(inactive.sum()) if USE_MEASURED_INACTIVE_NEGATIVES else 0))
-            reg_y = _regression_labels_for(potency, key)
+            # Regression reads the FILTERED potency -- uncensored and <= ANALYSIS_MAX_UM --
+            # falling back to the unfiltered dict only for axes that have no filtered counterpart,
+            # so an axis is never silently dropped by this change.
+            reg_y = _regression_labels_for(potency if reg_potency is None else reg_potency, key)
             if int(reg_y.notna().sum()) >= threshold:
                 tasks.append(TaskSpec("general", scope, assay, target, "regression", reg_y))
+
+            if classes is not None:
+                multi_y = _multiclass_labels_for(classes, key)
+                present = multi_y.dropna().astype(int)
+                per_class = {int(c): int((present == c).sum()) for c in np.unique(present)} \
+                    if len(present) else {}
+                # Every class needs enough members to be learned AND validated. A task built with
+                # one class at single digits produces macro metrics dominated by that class's
+                # noise, and a holdout that may not contain it at all.
+                if (len(per_class) >= 2
+                        and min(per_class.values()) >= MIN_PER_ACTIVITY_CLASS
+                        and len(present) >= threshold):
+                    tasks.append(TaskSpec("general", scope, assay, target, "multiclass", multi_y))
 
     # Per target organism -- the pathogen-specific antibacterial/antifungal/antiparasitic axis.
     _add_target_assay_tasks("organism_specific", labels["active_organism_assay"],
                             labels["potency_organism_assay"], target_threshold,
-                            labels["inactive_organism_assay"])
+                            labels["inactive_organism_assay"],
+                            labels.get("reg_potency_organism_assay"),
+                            labels.get("activity_class_organism_assay"))
 
     # Per exact cell line -- includes non-cancer lines used as cytotoxicity/selectivity controls
     # (e.g. fibroblasts), since those carry a real target_cell_line too.
     _add_target_assay_tasks("cell_type_specific", labels["active_cell_line_assay"],
                             labels["potency_cell_line_assay"], target_threshold,
-                            labels["inactive_cell_line_assay"])
+                            labels["inactive_cell_line_assay"],
+                            labels.get("reg_potency_cell_line_assay"),
+                            labels.get("activity_class_cell_line_assay"))
 
     # Per pooled cancer type / source tissue (Cellosaurus-classified, plus the
     # "cancer_unspecified_cell_line" bucket for anticancer rows recorded against the human host
@@ -853,6 +1035,7 @@ def build_tasks(df: pd.DataFrame, activities_csv: str,
     # gets its own task under "toxicity", one assay at a time like every other axis here.
     no_target = labels["active_no_target_assay"]
     no_target_potency = labels["potency_no_target_assay"]
+    no_target_reg_potency = labels.get("reg_potency_no_target_assay") or no_target_potency
     for assay in sorted({a for values in no_target.values() for a in values} |
                         {a for values in no_target_potency.values() for a in values}):
         peptide_type = "hemolytic" if assay == "Hemolysis" else "toxicity"
@@ -863,7 +1046,7 @@ def build_tasks(df: pd.DataFrame, activities_csv: str,
             tasks.append(TaskSpec(peptide_type, "general", assay, "", "classification",
                                   _labels_for(mask, inactive),
                                   int(inactive.sum()) if USE_MEASURED_INACTIVE_NEGATIVES else 0))
-        reg_y = _regression_labels_for(no_target_potency, assay)
+        reg_y = _regression_labels_for(no_target_reg_potency, assay)
         if int(reg_y.notna().sum()) >= min_task_examples:
             tasks.append(TaskSpec(peptide_type, "general", assay, "", "regression", reg_y))
 
@@ -1264,6 +1447,166 @@ REGRESSION_ASSAYS: Tuple[str, ...] = (
     "IC50", "IC90", "EC50", "EC90", "LD50", "LD90", "LC50", "CC50", "CC90", "ED50", "ED90",
     "GI50", "TC50", "TD50", "HC50", "MBIC", "MBEC", "ZOI",
 )
+
+
+def _is_censored(row: Any) -> bool:
+    """
+    :param row: One activity row, as an itertuples record.
+    :returns: Whether the measurement is a bound rather than a point estimate.
+
+    Checks ``value_operator`` first, then falls back to the leading character of ``value_raw``.
+    The fallback is not redundant: ``value_operator`` was dropped for 34,598 DBAASP records in
+    releases built before that ingest bug was fixed, and ``value_raw`` is where the operator
+    survived. Reading only the normalized column would silently admit every one of those bounds.
+    """
+    operator = str(getattr(row, "value_operator", "") or "").strip()
+    if operator in CENSORING_OPERATORS:
+        return True
+    raw = str(getattr(row, "value_raw", "") or "").strip()
+    return bool(raw) and raw[0] in ("<", ">")
+
+
+def tomek_links_keep_mask(X: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """
+    Identifies the rows to keep after removing Tomek links.
+
+    A pair ``(i, j)`` is a Tomek link when ``i`` and ``j`` are each other's nearest neighbour and
+    carry different labels. The majority-class member of each such pair is dropped; the minority
+    member is always kept, because the point of the method is to clean the boundary without
+    spending any of a scarce positive class.
+
+    Implemented directly on :class:`~sklearn.neighbors.NearestNeighbors` rather than through
+    ``imbalanced-learn``: that package is not installed in any of this project's environments, and
+    the pipeline has to run without network access, so adding a dependency to get thirty lines of
+    nearest-neighbour bookkeeping would trade a hard constraint for a convenience. Distances are
+    computed on standardized features, since the inputs here mix descriptor scales that differ by
+    orders of magnitude and an unscaled Euclidean distance would be decided by whichever column
+    happens to be largest.
+
+    :param X: Features for ONE side of a split -- the training rows only. Passing a holdout
+        through this would resample the data the model is scored on, which is not a cleaning step
+        but a corrupted evaluation.
+    :param y: Binary labels aligned to ``X``.
+    :returns: Boolean mask, ``True`` for rows to keep. All-``True`` when the input has fewer than
+        two rows or only one class, where a Tomek link cannot be defined.
+    """
+    from sklearn.neighbors import NearestNeighbors
+    from sklearn.preprocessing import StandardScaler
+
+    y = np.asarray(y)
+    if len(y) < 2 or len(np.unique(y[~pd.isna(y)])) < 2:
+        return np.ones(len(y), dtype=bool)
+
+    X_scaled = StandardScaler().fit_transform(np.nan_to_num(np.asarray(X, dtype=np.float64),
+                                                            nan=0.0, posinf=0.0, neginf=0.0))
+    neighbours = NearestNeighbors(n_neighbors=2, n_jobs=-1).fit(X_scaled)
+    _, indices = neighbours.kneighbors(X_scaled)
+    # Column 0 is the point itself; column 1 is its nearest OTHER point.
+    nearest = indices[:, 1]
+    rows = np.arange(len(y))
+    # Mutual nearest neighbours carrying different labels.
+    mutual = nearest[nearest] == rows
+    opposite = y[nearest] != y
+    linked = mutual & opposite
+
+    # Drop the majority-class member only. Counting rather than assuming label 0 is the majority:
+    # a task whose negatives are decoys has far more 0s, but that is a property of this dataset,
+    # not of the method.
+    counts = {int(label): int((y == label).sum()) for label in np.unique(y)}
+    majority = max(counts, key=lambda label: counts[label])
+    keep = ~(linked & (y == majority))
+    return keep
+
+
+def random_undersample_keep_mask(y: np.ndarray, ratio: Optional[float],
+                                 random_state: int = RANDOM_STATE) -> np.ndarray:
+    """
+    Identifies the rows to keep after capping the majority class at ``ratio`` per minority row.
+
+    Random rather than informed: Tomek links already removed the majority points whose position
+    carries information about the boundary, so what remains is bulk, and there is no principled
+    basis for preferring one bulk point over another. Seeded, so a rerun of the same task trains
+    on the same rows -- an unseeded sampler would make every metric in the report irreproducible
+    for a reason no reader could see.
+
+    :param y: Binary labels for ONE side of a split -- the training rows only.
+    :param ratio: Maximum majority rows per minority row; ``None`` disables undersampling.
+    :returns: Boolean mask, ``True`` for rows to keep. All-``True`` when ``ratio`` is ``None``,
+        when either class is absent, or when the majority class is already within the cap.
+    """
+    y = np.asarray(y)
+    keep = np.ones(len(y), dtype=bool)
+    if ratio is None or len(y) == 0:
+        return keep
+
+    counts = {int(label): int((y == label).sum()) for label in np.unique(y)}
+    if len(counts) < 2:
+        return keep
+    majority = max(counts, key=lambda label: counts[label])
+    minority = min(counts, key=lambda label: counts[label])
+    allowed = int(np.floor(ratio * counts[minority]))
+    if counts[majority] <= allowed:
+        return keep
+
+    majority_rows = np.flatnonzero(y == majority)
+    rng = np.random.RandomState(random_state)
+    dropped = rng.choice(majority_rows, size=counts[majority] - allowed, replace=False)
+    keep[dropped] = False
+    return keep
+
+
+def activity_class_for(micromolar: float) -> int:
+    """
+    :param micromolar: A measured concentration, already converted to micromolar.
+    :returns: The potency class index -- larger is more potent. See :data:`ACTIVITY_CLASSES`.
+
+    Bounds are inclusive at the potent end, matching the way the literature states them: "<= 10
+    uM" is highly active, so exactly 10.0 is highly active and 10.01 is merely active.
+    """
+    for index in range(len(ACTIVITY_CLASSES) - 1, -1, -1):
+        if micromolar <= ACTIVITY_CLASSES[index][1]:
+            return index
+    return 0
+
+
+def _activity_class_contribution(row: Any, micromolar: float) -> Optional[int]:
+    """
+    :param row: One activity row, as an itertuples record.
+    :param micromolar: Its value converted to micromolar.
+    :returns: The potency class this measurement establishes, or ``None`` when it establishes none.
+
+    Censoring is handled rather than discarded, because for a CLASS label a bound is often
+    conclusive even though it is useless as a potency:
+
+    * ``>512 uM`` says the MIC exceeds 512, so the peptide is inactive (>100) whatever the true
+      value is. Usable, and valuable -- discarding these would shrink the inactive class to only
+      those peptides someone happened to titrate past 100 uM exactly.
+    * ``>64 uM`` says the MIC exceeds 64, which could be moderate (64-100) or inactive (>100).
+      Not usable.
+    * ``<0.78 uM`` says the MIC is below 0.78, so highly active (<=10) either way. Usable.
+    * ``<50 uM`` spans three classes. Not usable.
+
+    So a bound is usable exactly when every value it permits falls in one class.
+    """
+    inactive_bound = ACTIVITY_CLASSES[1][1]          # upper bound of "moderate", i.e. 100 uM
+    highly_active_bound = ACTIVITY_CLASSES[-1][1]    # upper bound of "highly_active", i.e. 10 uM
+    operator = str(getattr(row, "value_operator", "") or "").strip()
+    raw = str(getattr(row, "value_raw", "") or "").strip()
+    if operator not in CENSORING_OPERATORS and raw[:1] not in ("<", ">"):
+        # A point estimate, but only inside the analysis window -- above it the number records
+        # where the assay stopped, which is not a measurement of the peptide.
+        return activity_class_for(micromolar) if micromolar <= ANALYSIS_MAX_UM else None
+    direction = operator[:1] if operator[:1] in ("<", ">") else raw[:1]
+    if direction == ">" and micromolar >= inactive_bound:
+        return 0
+    if direction == "<" and micromolar <= highly_active_bound:
+        return len(ACTIVITY_CLASSES) - 1
+    return None
+
+
+def activity_class_name(index: int) -> str:
+    """:returns: The class name for an index, e.g. ``3`` -> ``highly_active``."""
+    return ACTIVITY_CLASSES[int(index)][0]
 
 
 def learning_task_for(assay_type: str) -> str:
@@ -1897,7 +2240,7 @@ def _assess_regression_quality(record: Dict[str, Any],
 
 def train_task(df: pd.DataFrame, y: pd.Series, columns: Sequence[str],
                task_name: str, block_name: str, groups: np.ndarray,
-               learning_task: str = "classification",
+               learning_task: str = "classification",  # or "regression"; "multiclass" is refused
                model_factory: Optional[Callable[..., Any]] = None,
                calibrate_threshold: bool = True,
                n_calibration_folds: int = N_SPLITS,
@@ -1948,6 +2291,17 @@ def train_task(df: pd.DataFrame, y: pd.Series, columns: Sequence[str],
         holdout split -- alongside the usual ``_model``/``_columns``/``_scaler``/
         ``_applicability_domain`` private keys :func:`train_all` pops before writing the report.
     """
+    # Refuse rather than mislabel. "multiclass" would fall through to the binary path here, where
+    # _predict_scores reads predict_proba(X)[:, 1] -- the probability of ONE class -- and every
+    # metric would be computed against it without anything raising. A wrong number that looks
+    # right is worse than a failed run, and this is the one place every training caller passes
+    # through, so it is the one place the refusal has to live.
+    if str(learning_task).lower() == "multiclass":
+        raise NotImplementedError(
+            f"{task_name}: multiclass training is not supported yet. build_tasks emits these "
+            "tasks, but this module's evaluation path is binary (see _predict_scores and "
+            "_scores), so a four-class model would be scored on the probability of a single "
+            "class. Train the 'classification' or 'regression' task for this namespace instead.")
     is_regression = str(learning_task).lower() == "regression"
 
     keep = y.notna().to_numpy()
@@ -2116,6 +2470,40 @@ def fit_and_validate(X: np.ndarray, y: np.ndarray, groups: np.ndarray, entry_ids
         train_idx, test_idx = train_test_split(
             np.arange(len(labels)), test_size=0.2,
             stratify=None if is_regression else labels, random_state=RANDOM_STATE)
+
+    # Tomek cleaning is applied to the INDEX, not to X_train/y_train, so that groups[train_idx],
+    # the entry ids, cross-validation and threshold calibration all follow automatically rather
+    # than each needing its own parallel subset -- and so no later caller can pick up a stale
+    # full-length training array.
+    n_tomek_removed = 0
+    if not is_regression and USE_TOMEK_LINKS:
+        keep = tomek_links_keep_mask(X[train_idx], labels[train_idx])
+        n_tomek_removed = int((~keep).sum())
+        if n_tomek_removed:
+            train_idx = train_idx[keep]
+            logger.info("Tomek links: removed %d majority-class training row(s) of %d (%.2f%%); "
+                        "%d remain", n_tomek_removed, len(keep),
+                        100.0 * n_tomek_removed / len(keep), len(train_idx))
+        else:
+            logger.info("Tomek links: no majority row sat on the boundary; %d training row(s) "
+                        "kept unchanged", len(train_idx))
+
+    # Random undersampling of whatever bulk majority remains, after Tomek has taken the boundary
+    # points. Index-level again, for the same reason.
+    n_undersampled = 0
+    if not is_regression and UNDERSAMPLE_MAJORITY_RATIO is not None:
+        keep = random_undersample_keep_mask(labels[train_idx], UNDERSAMPLE_MAJORITY_RATIO)
+        n_undersampled = int((~keep).sum())
+        if n_undersampled:
+            train_idx = train_idx[keep]
+            kept = labels[train_idx]
+            logger.info("Random undersampling at %.1f:1 -- dropped %d majority row(s); training "
+                        "split now %d row(s), %d positive / %d negative",
+                        UNDERSAMPLE_MAJORITY_RATIO, n_undersampled, len(train_idx),
+                        int((kept == 1).sum()), int((kept == 0).sum()))
+        else:
+            logger.info("Random undersampling: majority class already within %.1f:1; %d row(s) "
+                        "kept unchanged", UNDERSAMPLE_MAJORITY_RATIO, len(train_idx))
 
     X_train, y_train = X[train_idx], labels[train_idx]
     X_test, y_test = X[test_idx], labels[test_idx]
@@ -2302,6 +2690,16 @@ def fit_and_validate(X: np.ndarray, y: np.ndarray, groups: np.ndarray, entry_ids
         "n_positives": None if is_regression else int(labels.sum()),
         "n_negatives": None if is_regression else int((labels == 0).sum()),
         "threshold": None if is_regression else float(threshold),
+        # Recorded, not merely logged: the training split a reported metric was produced on is
+        # part of what that metric means, and a reader of the report cannot otherwise tell a
+        # Tomek-cleaned fit from an uncleaned one.
+        "n_tomek_removed": None if is_regression else int(n_tomek_removed),
+        "n_undersampled": None if is_regression else int(n_undersampled),
+        "undersample_ratio": None if is_regression else UNDERSAMPLE_MAJORITY_RATIO,
+        "class_weighting": None if is_regression else {
+            "scale_pos_weight": model_params.get("scale_pos_weight"),
+            "computed_after_tomek": bool(USE_TOMEK_LINKS),
+        },
         "holdout": holdout,
         "holdout_ci95": {m: [float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))]
                         for m, v in bootstrap_samples.items() if v},
@@ -2429,6 +2827,21 @@ def train_all(dataset_csv: str, model_dir: str, report_path: str,
 
     # Every (task, feature block) cell mapped out up front, so the progress bar below shows real
     # progress through a known-size plan rather than an open-ended nested loop.
+    # Multiclass tasks are built by build_tasks but cannot yet be TRAINED: this module's
+    # evaluation path is binary throughout -- _predict_scores takes predict_proba(X)[:, 1], and
+    # _scores computes ROC-AUC, average precision, F1 and Brier against a scalar threshold. Run a
+    # four-class task through it and nothing raises; it reports the probability of class 1 alone
+    # and metrics computed against it, which is a wrong number rather than a failure. Skipped
+    # loudly until the macro-averaged path lands.
+    unsupported = [spec for spec in tasks if spec.task == "multiclass"]
+    if unsupported:
+        logger.warning("Skipping %d multiclass task(s): this module's metrics are binary and "
+                       "would report the probability of one class as though it were the model's "
+                       "score. Namespaces: %s", len(unsupported),
+                       ", ".join(spec.namespace for spec in unsupported[:5])
+                       + (" ..." if len(unsupported) > 5 else ""))
+        tasks = [spec for spec in tasks if spec.task != "multiclass"]
+
     cells = [(spec, block_name, columns) for spec in tasks for block_name, columns in blocks.items()]
 
     kept: List[Dict[str, Any]] = []

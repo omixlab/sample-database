@@ -30,12 +30,16 @@ def get_esm_model() -> tuple:
     global _ESM_TOKENIZER, _ESM_MODEL
     if _ESM_MODEL is None:
         try:
-            from transformers import AutoTokenizer, EsmModel
+            from transformers import AutoModel, AutoTokenizer
             device = get_esm_device()
             model_name = "facebook/esm2_t6_8M_UR50D"
             logger.info(f"Loading ESM-2 Protein Language Model '{model_name}' on {device}...")
             _ESM_TOKENIZER = AutoTokenizer.from_pretrained(model_name)
-            _ESM_MODEL = EsmModel.from_pretrained(model_name).to(device)
+            try:
+                from transformers import EsmModel
+                _ESM_MODEL = EsmModel.from_pretrained(model_name).to(device)
+            except Exception:
+                _ESM_MODEL = AutoModel.from_pretrained(model_name).to(device)
             _ESM_MODEL.eval()
         except Exception as e:
             logger.warning(f"Failed to load ESM-2 model: {e}. ESM-2 embeddings disabled.")

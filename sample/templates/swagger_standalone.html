@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>sAMPle API Reference</title>
+    <script>
+        // Same approach as sample/templates/base.html: applied in <head>, before the body is
+        // parsed, so a reader who already chose dark mode on the dashboard does not see this
+        // page flash light first. Falls back to the site's own default (light) if nothing is
+        // stored yet, or if localStorage is unavailable.
+        (function () {
+            try {
+                var saved = localStorage.getItem("theme");
+                if (saved) document.documentElement.setAttribute("data-bs-theme", saved);
+            } catch (e) {
+                // localStorage throws when cookies are blocked; the default theme is fine.
+            }
+        })();
+    </script>
+    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css">
+    <link rel="stylesheet" type="text/css" href="/static/css/swagger-theme.css">
+    <style>
+        body {
+            margin: 0;
+            background: var(--bg-color);
+            transition: background-color 0.25s ease;
+        }
+        .sample-topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0.6rem 1.25rem;
+            background: var(--bg-card);
+            border-bottom: 1px solid var(--border-card);
+            font-family: 'Outfit', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        .sample-topbar a {
+            font-weight: 800;
+            font-size: 1.25rem;
+            text-decoration: none;
+            background: linear-gradient(135deg, var(--brand-primary), var(--brand-secondary));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        #themeToggleBtn {
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            border: 1px solid var(--border-card);
+            background: transparent;
+            cursor: pointer;
+            font-size: 1rem;
+            line-height: 1;
+        }
+        #swagger-ui .swagger-ui { font-family: inherit; }
+    </style>
+</head>
+<body>
+    <div class="sample-topbar">
+        <a href="/docs">sAMPle API Reference</a>
+        <button id="themeToggleBtn" title="Toggle Day/Night Mode">
+            <span id="themeToggleIcon">☀️</span>
+        </button>
+    </div>
+    <div id="swagger-ui"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-standalone-preset.js"></script>
+    <script>
+        document.addEventListener("DOMContentLoaded", () => {
+            window.ui = SwaggerUIBundle({
+                url: "{{ openapi_url }}",
+                dom_id: "#swagger-ui",
+                deepLinking: true,
+                presets: [
+                    SwaggerUIBundle.presets.apis,
+                    SwaggerUIStandalonePreset
+                ],
+                layout: "BaseLayout",
+                docExpansion: "list",
+                defaultModelsExpandDepth: 1,
+                defaultModelExpandDepth: 1,
+                displayRequestDuration: true,
+                filter: true
+            });
+
+            // Same toggle as sample/templates/base.html, duplicated rather than shared: this
+            // page is deliberately standalone (no dashboard chrome), so it has no base.html to
+            // extend, but a visitor who lands here directly (e.g. an external API consumer who
+            // never opens the dashboard) still needs a way to switch themes.
+            const htmlElement = document.documentElement;
+            const btn = document.getElementById("themeToggleBtn");
+            const icon = document.getElementById("themeToggleIcon");
+            const savedTheme = htmlElement.getAttribute("data-bs-theme") || "light";
+            icon.textContent = savedTheme === "light" ? "☀️" : "🌙";
+
+            btn.addEventListener("click", () => {
+                const currentTheme = htmlElement.getAttribute("data-bs-theme");
+                const nextTheme = currentTheme === "light" ? "dark" : "light";
+                htmlElement.setAttribute("data-bs-theme", nextTheme);
+                try {
+                    localStorage.setItem("theme", nextTheme);
+                } catch (e) {
+                    // localStorage throws when cookies are blocked; the toggle still works for
+                    // the rest of this page view, it just will not persist across visits.
+                }
+                icon.textContent = nextTheme === "light" ? "☀️" : "🌙";
+            });
+        });
+    </script>
+</body>
+</html>

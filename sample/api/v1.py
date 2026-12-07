@@ -10,7 +10,7 @@ Both share :mod:`sample.db`, so the decoy exclusion is enforced once for both.
 """
 import logging
 import uuid
-from typing import Any, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -45,7 +45,11 @@ def list_peptides(
     q: str = Query("", description="Free text matched against id, sequence, SMILES and paper ids."),
     activity_group: str = Query("", description="Activity class, e.g. antibacterial."),
     target: str = Query("", description="Target organism substring."),
-    mechanism: str = Query("", description="Mechanism of action substring."),
+    mechanism: str = Query(
+        "", deprecated=True,
+        description="Deprecated and not useful: the column it filters holds only the two "
+                    "provenance strings 'DBAASP database record' and 'CAMP database record', "
+                    "never a mechanism. Kept so existing callers do not break."),
     metric: str = Query("", description="Assay type, e.g. MIC."),
     unit: str = Query("", description="Canonical unit, e.g. uM."),
     limit: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
@@ -103,29 +107,6 @@ def search_peptides_fulltext(
     else:
         rows, total = db.full_text_search(q, limit=limit, offset=offset)
     return {"items": rows, "total": total, "limit": limit, "offset": offset}
-
-
-@router.get("/search/similar", response_model=List[schemas.SimilarityHit], tags=["search"],
-            summary="Near-identity peptide search")
-def similarity_search(
-    sequence: str = Query(..., description="Query peptide, one-letter code."),
-    max_mismatches: int = Query(2, ge=0, le=5,
-                                description="Substitutions tolerated."),
-    max_hits: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
-) -> Any:
-    """
-    Finds released peptides within a few substitutions of the query.
-
-    Complements ``/search/blast`` rather than replacing it. Half of this dataset is under 20
-    residues, where BLAST's statistics stop being meaningful and its seeding misses genuine
-    single-substitution analogues; this reports an exact mismatch count instead, which needs no
-    statistical caveat. BLAST remains the better tool for longer or remotely similar sequences.
-
-    :returns: Hits ordered by increasing mismatch count.
-    """
-    from sample import similarity
-
-    return similarity.search(sequence, max_mismatches=max_mismatches, limit=max_hits)
 
 
 @router.get("/families", response_model=schemas.Page[schemas.Family], tags=["families"],
@@ -210,6 +191,114 @@ def list_activities(
     rows, total = db.list_activities(target=target, activity_group=activity_group,
                                      metric=metric, limit=limit, offset=offset)
     return {"items": rows, "total": total, "limit": limit, "offset": offset}
+
+
+@router.get("/targets", response_model=schemas.Page[schemas.BiologicalTarget],
+            tags=["targets"], summary="List biological targets")
+def list_targets(
+    q: str = Query("", description="Case-insensitive substring of the target name."),
+    sort: str = Query("activities", description="activities, peptides or name."),
+    exclude_anomalies: bool = Query(False, description="Exclude sequences flagged as Isolation Forest anomalies."),
+    limit: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(0, ge=0),
+) -> Any:
+    """
+    Every organism and cell line the released peptides were measured against.
+
+    Named strains are folded into the organism they belong to, so `Escherichia coli` covers its
+    ATCC and clinical isolates rather than competing with them for a place in the list. Cell
+    lines are not folded: every human line shares taxid 9606, so a taxonomic rollup would
+    collapse HeLa, MCF-7 and A549 into one row.
+
+    :returns: A page of targets.
+    """
+    rows, total = db.list_targets(
+        query_str=q, sort=sort, limit=limit, offset=offset,
+        exclude_anomalies=exclude_anomalies,
+    )
+    return {"items": rows, "total": total, "limit": limit, "offset": offset}
+
+
+@router.get("/targets/models", tags=["targets", "models"],
+            summary="Reliable organism-specific XGBoost potency regression models")
+def list_target_regression_models() -> Any:
+    """
+    Returns all published organism-specific default XGBoost regression models passing strict
+    40% CD-HIT holdout validation (R² >= 0.50, bootstrap CI, y-randomization, and null p < 0.05),
+    ordered with µM preferred.
+    """
+    from sample import model_registry
+
+    models = model_registry.list_organism_regression_models()
+    return {
+        "count": len(models),
+        "items": [{k: v for k, v in m.items() if k != "path"} for m in models],
+    }
+
+
+@router.get("/targets/{target:path}/activities",
+            response_model=schemas.Page[schemas.TargetActivity], tags=["targets"],
+            summary="Measured activities against one target")
+def target_activities(
+    target: str,
+    activity_group: str = Query("", description="Activity class, e.g. antibacterial."),
+    metric: str = Query("", description="Assay type, e.g. MIC."),
+    unit: str = Query("", description="Reported unit, covering every spelling of it: 'uM' also "
+                                      "matches 'µM' and 'umol/L'."),
+    strains: bool = Query(True, description="Include names extending the target by a suffix, "
+                                            "such as 'Escherichia coli ATCC 25922'."),
+    exclude_anomalies: bool = Query(False, description="Exclude sequences flagged as Isolation Forest anomalies."),
+    sort: str = Query(db.DEFAULT_TARGET_SORT,
+                      description="One of: " + ", ".join(db.TARGET_ACTIVITY_SORTS) + "."),
+    direction: str = Query("desc", description="desc or asc."),
+    limit: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(0, ge=0),
+) -> Any:
+    """
+    One target's cohort: every released peptide measured against it, one row per measurement.
+
+    :returns: A page of measurements, ranked as asked.
+    """
+    rows, total, _ = db.target_activities(
+        target, include_strains=strains, activity_group=activity_group, metric=metric,
+        unit=unit, sort=sort, descending=direction != "asc", limit=limit, offset=offset,
+        exclude_anomalies=exclude_anomalies)
+    return {"items": rows, "total": total, "limit": limit, "offset": offset}
+
+
+@router.get("/targets/{target:path}/sar", response_model=schemas.SarReport, tags=["targets"],
+            summary="Structure-activity report for one target")
+def target_sar(
+    target: str,
+    metric: str = Query("", description="Assay type, e.g. MIC. Required."),
+    unit: str = Query("", description="Reported unit, e.g. uM. Required."),
+    activity_group: str = Query("", description="Activity class, e.g. antibacterial."),
+    strains: bool = Query(True, description="Include the target's named strains."),
+    exclude_anomalies: bool = Query(False, description="Exclude sequences flagged as Isolation Forest anomalies."),
+    group_by: str = Query("sequence",
+                          description="How repeats collapse into one row per peptide: "
+                                      "'sequence' merges records holding the same peptide under "
+                                      "different identifiers, 'entry' keeps one row per released "
+                                      "record. They differ only where a release registers one "
+                                      "sequence more than once."),
+) -> Any:
+    """
+    Which physicochemical descriptors track activity against one target.
+
+    Each descriptor gets a Spearman rank correlation against the peptide's median activity
+    within the chosen unit, a Benjamini-Hochberg adjusted p-value across the descriptor set, and
+    its median value in each activity quartile.
+
+    Both `metric` and `unit` are required; without them the response carries `ready: false` and
+    the reason, rather than a coefficient computed across incomparable measurements.
+
+    :returns: The report.
+    """
+    from sample import sar as sar_module
+
+    return sar_module.sar_report(target, include_strains=strains,
+                                 activity_group=activity_group, metric=metric, unit=unit,
+                                 group_by=group_by, exclude_anomalies=exclude_anomalies)
 
 
 @router.get("/models", response_model=List[schemas.ModelInfo], tags=["models"],
@@ -520,3 +609,217 @@ def embedding_search(
                             detail="Embedding index unavailable; run "
                                    "`sample-cli build-embedding-index`.")
     return run_embedding_search(sequence, index_path, max_hits=max_hits)
+
+
+@router.get("/references/lookup", tags=["submissions"],
+            summary="Resolve DOI <-> PMID and bibliographic metadata")
+def lookup_reference_identifiers(
+    doi: Optional[str] = Query(None, description="DOI to resolve to PMID and citation metadata."),
+    pmid: Optional[str] = Query(None, description="PubMed ID to resolve to DOI and citation metadata."),
+    q: Optional[str] = Query(None, description="Free-text reference containing a DOI or PMID."),
+) -> Any:
+    """Bidirectionally resolves a DOI to its PubMed ID (PMID) and vice-versa."""
+    import os
+    from sample.crossref import lookup_identifier_pair
+    from sample.engine import session_scope
+
+    offline = os.environ.get("SAMPLE_REFERENCE_LOOKUP_OFFLINE", "").strip().lower()
+    allow_net = offline not in ("1", "true", "yes")
+    with session_scope() as session:
+        return lookup_identifier_pair(
+            doi=doi,
+            pmid=pmid,
+            query=q,
+            allow_network=allow_net,
+            timeout=5.0,
+            session=session,
+        )
+
+
+@router.get("/submissions/jobs/{job_id}", response_model=schemas.PdfSubmissionJobStatus,
+            tags=["submissions"], responses={404: {"model": schemas.ErrorResponse}},
+            summary="Track an uploaded PDF extraction & enrichment job")
+def get_pdf_submission_job(job_id: str) -> Any:
+    """
+    Returns the public pipeline status, administrator response, assigned existing or newly
+    created ``SAMPLE`` identifiers, and post-approval enrichment status for a PDF extraction job.
+
+    Submitting new peptides, biological activities, or research PDFs requires signing in through
+    the web portal (``/login`` -> ``/submit``) with an administrator-approved contributor account
+    (registered at ``/register``) and completing Cloudflare Turnstile verification. Once queued,
+    any holder of the ``job_id`` link may poll this endpoint without authentication.
+
+    :param job_id: Shareable identifier returned when a PDF was uploaded at ``/submit/pdf``.
+    :returns: Public status snapshot (excluding private email and server file paths).
+    :raises HTTPException: 404 when no job exists with that identifier.
+    """
+    from sqlalchemy import select
+    from sample import pdf_submissions as pdf_mod
+    from sample.engine import create_table, session_scope
+    from sample.models import PdfSubmissionJob
+
+    create_table(PdfSubmissionJob)
+    with session_scope() as session:
+        job = session.scalars(
+            select(PdfSubmissionJob).where(PdfSubmissionJob.job_id == job_id)
+        ).first()
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"No submission job with id {job_id!r}.")
+        return pdf_mod.job_to_dict(job, include_private=False)
+
+
+@router.post("/annotate/batch", response_model=schemas.BatchAnnotationResponse, tags=["annotate"],
+             responses={400: {"model": schemas.ErrorResponse}},
+             summary="Annotate one or more peptides (Pfam, sAMPle HMMs, descriptors, uncertainty-gated kNN)")
+def annotate_peptides_batch(payload: schemas.BatchAnnotationRequest) -> Any:
+    """
+    Analyzes one or more peptides (plain lines or multi-FASTA, up to 50 sequences) in a single
+    request: computes physicochemical descriptors, scans Pfam-A and sAMPle derived HMM profiles,
+    and runs distance-weighted, uncertainty-aware ESM-2 kNN similarity search to predict strongly
+    supported biological activities, canonical targets, and quantitative potencies (with 90%
+    conformal prediction intervals). Low-support or out-of-domain queries explicitly abstain.
+    """
+    from sample.peptide_annotation import annotate_peptides
+
+    try:
+        return annotate_peptides(
+            payload.sequences,
+            include_pfam=payload.include_pfam,
+            include_sample_hmms=payload.include_sample_hmms,
+            include_knn=payload.include_knn,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/annotate/validation", tags=["annotate"],
+            responses={404: {"model": schemas.ErrorResponse}},
+            summary="40% CD-HIT cross-validation report for the kNN annotation predictor")
+def get_knn_validation_report() -> Any:
+    """
+    Returns the complete 5-fold 40% CD-HIT sequence-identity cross-validation metrics, bootstrap
+    95% CIs, y-randomization null tests, risk-coverage curves, conformal 90% PI empirical
+    coverage, and calibrated high-trust reporting gates for the kNN annotation engine.
+    """
+    from sample.knn_predictor import load_validation_calibration
+
+    report = load_validation_calibration()
+    if not report:
+        raise HTTPException(status_code=404, detail="kNN validation report has not been generated yet.")
+    return report
+
+
+@router.post("/admet", tags=["admet"],
+             responses={400: {"model": schemas.ErrorResponse}},
+             summary="Predict peptide proteolytic half-life, ExPASy/MEROPS cleavage, and ADMET (sample-cleaver v3.0)")
+def predict_admet_api(payload: schemas.AdmetRequest) -> Any:
+    """
+    Runs sample-cleaver v3.0 (SVR-RBF half-life prediction, 95% conformal interval, 38 ExPASy
+    PeptideCutter rules, MEROPS protease profiling, OECD Applicability Domain, and comprehensive
+    ADMET descriptors) over up to 50 sequences. Results are cached in Redis by SHA-256 checksum
+    until application restart.
+    """
+    from sample.cleaver_admet import predict_admet_batch
+
+    try:
+        return predict_admet_batch(payload.sequences, primary_environment=payload.environment)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _build_expression_construct(payload: schemas.ExpressionRequest) -> Dict[str, Any]:
+    """Builds an expression construct via sample.expression with Redis SHA-256 caching."""
+    from sample.cache import cache_get, cache_set, sha256_json
+    from sample.expression import build_construct
+
+    req_dict = payload.model_dump()
+    cs = sha256_json({"v": 1, "req": req_dict})
+    cached = cache_get("expression_design", cs)
+    if isinstance(cached, dict):
+        return cached
+    try:
+        result = build_construct(
+            payload.sequence,
+            host=payload.host,
+            his_tag=payload.his_tag,
+            his_position=payload.his_position,
+            carrier=payload.carrier,
+            add_stop=payload.add_stop,
+            custom_carrier=payload.custom_carrier,
+            avoid_sites=payload.avoid_sites,
+            stop_codon=payload.stop_codon,
+            upstream_utr=payload.upstream_utr,
+            linker=payload.linker,
+            secretion=payload.secretion,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    cache_set("expression_design", cs, result)
+    return result
+
+
+@router.post("/express", response_model=schemas.ExpressionResult, tags=["express"],
+             responses={400: {"model": schemas.ErrorResponse}},
+             summary="Design a synthetic-gene expression construct (gene engineering, codon optimization, E. coli yield & mRNA analysis)")
+def express_design_api(payload: schemas.ExpressionRequest) -> Any:
+    """
+    Codon-optimizes a peptide for the chosen host, assembles a His-tag / SUMO or TEV / carrier
+    fusion, removes requested restriction sites, checks 5' and whole-construct mRNA secondary
+    structure, and computes CAI-based expression yield outlook (no ColabFold 3D modeling).
+    """
+    return _build_expression_construct(payload)
+
+
+@router.post("/express/mpepe-yield", response_model=schemas.ExpressionYieldResult, tags=["express"],
+             responses={400: {"model": schemas.ErrorResponse}},
+             summary="Score E. coli expression yield with MPEPE's learned ensemble")
+def express_mpepe_yield_api(payload: schemas.ExpressionRequest) -> Any:
+    """
+    Scores the designed coding DNA sequence with MPEPE (10-model E. coli expression yield
+    ensemble), cached in Redis by DNA SHA-256 checksum until application restart.
+    """
+    from sample.cache import cache_get, cache_set, sha256_json
+    from sample.expression import mpepe_yield_estimate
+
+    construct = _build_expression_construct(payload)
+    cs = sha256_json({"v": 1, "dna": construct["dna"]})
+    cached = cache_get("expression_mpepe", cs)
+    if isinstance(cached, dict):
+        return cached
+    result = mpepe_yield_estimate(construct["dna"])
+    cache_set("expression_mpepe", cs, result)
+    return result
+
+
+@router.post("/express/download", tags=["express"],
+             responses={400: {"model": schemas.ErrorResponse}},
+             summary="Download expression construct as annotated GenBank or FASTA")
+def express_download_api(
+    payload: schemas.ExpressionRequest,
+    molecule: str = Query("dna", description="'dna' for coding sequence or 'protein' for assembled protein."),
+    fmt: str = Query("genbank", alias="format", description="'genbank' or 'fasta'."),
+) -> Any:
+    """Exports the designed expression construct as GenBank (SnapGene/Benchling) or FASTA."""
+    from fastapi.responses import Response
+    from sample.expression import construct_fasta, construct_genbank
+
+    fmt_clean = str(fmt or "genbank").lower()
+    if fmt_clean not in ("genbank", "fasta"):
+        raise HTTPException(status_code=400, detail=f"Unknown format {fmt!r}; choose 'genbank' or 'fasta'.")
+    construct = _build_expression_construct(payload)
+    try:
+        text = (
+            construct_genbank(construct, name="construct", molecule=molecule)
+            if fmt_clean == "genbank"
+            else construct_fasta(construct, name="construct", molecule=molecule)
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    suffix = "cds" if molecule == "dna" else "protein"
+    ext = "gb" if fmt_clean == "genbank" else "fasta"
+    return Response(
+        content=text,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="sample_expression_{suffix}.{ext}"'},
+    )

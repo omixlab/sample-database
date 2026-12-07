@@ -1,0 +1,12 @@
+{% extends "curation_base.html" %}
+{% block content %}
+<div class="card p-4">
+    <h1 class="h5 fw-bold">{{ entry_id }} is not reviewable</h1>
+    <p class="text-muted mb-2">
+        Only what sAMPle extracted from literature and patents is reviewed here. This peptide
+        comes from a precursor database, which carries its own curation, and there is no source
+        document in this project to check it against.
+    </p>
+    <a href="/admin/curation" class="btn btn-sm btn-outline-primary align-self-start">Back to the queue</a>
+</div>
+{% endblock %}

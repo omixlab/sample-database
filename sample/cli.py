@@ -438,6 +438,11 @@ def main() -> None:
 
     admin_add = admin_sub.add_parser("create", help="Create an administrator")
     admin_add.add_argument("username")
+    admin_add.add_argument("--userfullname", default=None,
+                           help="Display name, shown wherever this account's curation work is "
+                                "attributed on the public site")
+    admin_add.add_argument("--email", default=None,
+                           help="Contact address for a curation query; never published")
     admin_add.add_argument("--password", default=None, help="Password; prompted for without echo when omitted, which also keeps it out of the shell history")
 
     admin_pw = admin_sub.add_parser("passwd", help="Reset an administrator's password and revoke their sessions")
@@ -481,7 +486,7 @@ def main() -> None:
     parser_zen.add_argument("--bump", choices=("major", "minor", "patch"), default=None, help="Raise the release version before building, writing it to pyproject.toml, sample/__init__.py and docs/conf.py together. Components below the bumped one reset to 0 (1.4.7 --bump minor -> 1.5.0).")
     parser_zen.add_argument("--version", dest="set_version", default=None, help="Set an explicit version instead of bumping (mutually exclusive with --bump)")
     parser_zen.add_argument("--dump-dir", default=None, help="Archive directory; data/zenodo_dump when omitted")
-    parser_zen.add_argument("--tarball", default=None, help="Tarball path; data/zenodo_dump-v<version>.tar.gz when omitted")
+    parser_zen.add_argument("--tarball", default=None, help="Tarball path; data/sAMPle-version-<version>.tar.gz when omitted")
     parser_zen.add_argument("--include-retired", action="store_true", help="Archive models_retired/ too. Off by default: those models were withdrawn from service, and publishing one invites its use.")
     parser_zen.add_argument("--no-archive", action="store_true", help="Build the directory only, skipping the (slow) tarball")
     parser_zen.add_argument("--dry-run", action="store_true", help="Report what would change -- version, files copied, stale files deleted -- and write nothing")
@@ -563,7 +568,7 @@ def main() -> None:
         return p
 
     _add_finetune_parser("train-antibacterial-ml-model", "FLAML-tuned XGBoost for the general antibacterial/general/any/classification task -- step 46")
-    _add_finetune_parser("train-organism-specific-ml-models", "FLAML-tuned XGBoost for every organism-specific antimicrobial classification task (general/organism_specific/<organism>/<assay>/classification) -- step 47")
+    _add_finetune_parser("train-organism-specific-ml-models", "FLAML-tuned XGBoost for every organism-specific antimicrobial classification task (general/organism_specific/<organism>/<assay>/classification) -- step 48")
 
     parser_admet = subparsers.add_parser("admet", help="ADMET-lite summary for a peptide (sequence-derived physicochemistry + rule flags; permeability/toxicity deferred)")
     parser_admet.add_argument("sequence", help="Peptide sequence, one-letter code")
@@ -626,9 +631,24 @@ def main() -> None:
                                     "raw dimensions, as every release to date did.")
 
     # 22. Webserver parser
+    # Deliberately a separate command from `webserver`: this one changes the data the final
+    # serialization then freezes, so it belongs before step 53, not alongside it.
+    parser_curate = subparsers.add_parser(
+        "curate", help="Start the human curation interface for sAMPle-extracted records")
+    parser_curate.add_argument("--host", default="127.0.0.1",
+                               help="Binding host; defaults to loopback because this interface "
+                                    "writes to the release database")
+    parser_curate.add_argument("--port", type=int, default=8800, help="Binding port number")
+    parser_curate.add_argument("--reload", action="store_true",
+                               help="Restart automatically on source changes")
+    parser_curate.add_argument("--standalone", action="store_true",
+                               help="Serve only the curation interface, without the public "
+                                    "dashboard")
+
     parser_webserver = subparsers.add_parser("webserver", help="Start the sAMPle platform web server dashboard")
     parser_webserver.add_argument("--host", default="0.0.0.0", help="Binding host address")
     parser_webserver.add_argument("--port", type=int, default=8000, help="Binding port number")
+    parser_webserver.add_argument("--reload", action="store_true", help="Restart server automatically on source code changes")
 
     # 23. ML Worker parser
     parser_worker = subparsers.add_parser("worker", help="Start the sAMPle ML background prediction worker")
@@ -1227,8 +1247,12 @@ def main() -> None:
             with session_scope() as session:
                 if args.admin_command == "create":
                     admin_mod.create_admin(
-                        session, args.username, _read_password(args.password, args.username))
-                    print(f"Created admin {args.username.strip().lower()!r}.")
+                        session, args.username, _read_password(args.password, args.username),
+                        full_name=getattr(args, "userfullname", None),
+                        email=getattr(args, "email", None))
+                    who = args.username.strip().lower()
+                    extra = getattr(args, "userfullname", None) or ""
+                    print(f"Created admin {who!r}" + (f" ({extra})." if extra else "."))
 
                 elif args.admin_command == "passwd":
                     admin_mod.set_password(
@@ -1453,6 +1477,14 @@ def main() -> None:
             namespaces = [t.namespace for t in tasks
                          if t.namespace == "antibacterial/general/any/classification"]
         else:  # train-organism-specific-ml-models
+            # Classification. The per-organism classifiers were previously unusable at their
+            # operating point -- F1 as low as 0.020 at a fixed 0.50 cutoff under 0.25-0.64%
+            # prevalence -- which is addressed on the class-imbalance side rather than by changing
+            # the question: scale_pos_weight reweights the loss, USE_TOMEK_LINKS cleans the
+            # majority points sitting on the boundary, and ANALYSIS_MAX_UM keeps peptides out of
+            # the task whose only measurements were assay ceilings. The regression tasks are still
+            # built by build_tasks and remain available to train-ml; they are just not what the
+            # numbered pipeline serves.
             namespaces = [t.namespace for t in tasks
                          if t.scope == "organism_specific" and t.task == "classification"]
 
@@ -1640,9 +1672,47 @@ def main() -> None:
             logger.info("  Each withdrawn record keeps its sequence_resolution with a "
                         "withdrawn_reason, so what was removed and why stays legible.")
 
+    elif args.command == "curate":
+        import uvicorn
+
+        from sample import curation_review as curation
+        from sample.api.curation_app import create_app
+        from sample.engine import create_table
+        from sample.models import Admin
+
+        # The accounts table is created on demand, the same way the web application does it, so
+        # `curate` works on a release that has never run the dashboard.
+        create_table(Admin)
+        conn = curation.connect()
+        try:
+            progress = curation.stats(conn)
+            accounts = conn.execute(
+                "SELECT COUNT(*) FROM admins WHERE is_active = 1").fetchone()[0]
+        finally:
+            conn.close()
+        print(f"Curation interface on http://{args.host}:{args.port}")
+        print(f"  Review staged in {curation.staging_path()}; the release database is not "
+              f"changed until you commit.")
+        print(f"  {progress['reviewable']:,} extracted records are reviewable; "
+              f"{progress['reviewed']:,} have been looked at, {progress['remaining']:,} remain.")
+        if not accounts:
+            print("  No accounts exist yet. Create one with:")
+            print('    make register-user USERNAME=<name> USERFULLNAME="<full name>" '
+                  'EMAIL=<address>')
+        print(f"  Open http://{args.host}:{args.port}/admin/curation")
+        # The platform application, which carries the curation interface under /admin/curation
+        # alongside everything else: one app, one sign-in. --standalone serves only the
+        # curation routes, for a review machine that should not expose the public site.
+        if getattr(args, "standalone", False):
+            uvicorn.run(create_app(), host=args.host, port=args.port)
+        else:
+            from sample.api.app import run_server
+
+            run_server(args.host, args.port, reload=getattr(args, "reload", False))
+
     elif args.command == "webserver":
         from sample.api.app import run_server
-        run_server(args.host, args.port)
+        run_server(args.host, args.port, reload=getattr(args, "reload", False))
 
     elif args.command == "worker":
         from sample.worker import main

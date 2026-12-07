@@ -1,6 +1,6 @@
 # Define starting and ending steps to run
 START_STEP ?= 1
-END_STEP ?= 54
+END_STEP ?= 55
 SOURCES ?= all
 
 # RESUMING. Every step continues from where it stopped; nothing already finished is redone.
@@ -218,7 +218,7 @@ RUN = conda run --no-capture-output -n
 # Every environment needs the package itself installed to expose the `sample-cli` entry point.
 ALL_ENVS = $(ENV_ACQUISITION) $(ENV_EXTRACTION) $(ENV_CHEM) $(ENV_ML) $(ENV_WEB)
 
-.PHONY: all dirs install clean test test-cov run-webserver run-worker \
+.PHONY: all dirs install clean test test-cov run-webserver run-worker register-user curate step_53_curate_records \
 	pipeline-status pipeline-runs pipeline-finish pipeline-selftest _selftest_step \
         \
         tool-update-families tool-admet tool-benchmark \
@@ -260,7 +260,8 @@ ALL_ENVS = $(ENV_ACQUISITION) $(ENV_EXTRACTION) $(ENV_CHEM) $(ENV_ML) $(ENV_WEB)
         step_47_train_antibacterial_ml_model step_48_train_organism_specific_ml_models \
         step_49_benchmark step_50_exploratory_data_analysis \
         step_51_compare_chemical_spaces step_52_generate_paper_report \
-        step_53_run_webserver step_54_generate_zenodo_dump
+        step_53_curate_records \
+        step_54_run_webserver step_55_generate_zenodo_dump
 
 all: dirs step_01_download_pubmed_papers_metadata step_02_download_scopus_papers_metadata \
         step_03_download_and_extract_papers step_04_download_google_patents_data \
@@ -290,7 +291,8 @@ all: dirs step_01_download_pubmed_papers_metadata step_02_download_scopus_papers
         step_47_train_antibacterial_ml_model step_48_train_organism_specific_ml_models \
         step_49_benchmark step_50_exploratory_data_analysis \
         step_51_compare_chemical_spaces step_52_generate_paper_report \
-        step_53_run_webserver step_54_generate_zenodo_dump
+        step_53_curate_records \
+        step_54_run_webserver step_55_generate_zenodo_dump
 	@run_id=$$($(REGISTRY) resolve --from-scratch 0); \
 	$(REGISTRY) finish --run-id "$$run_id" --status SUCCESS; \
 	echo ""; \
@@ -560,14 +562,44 @@ test-cov:
 	    --cov-report=html:htmlcov
 	@echo "HTML coverage report: htmlcov/index.html"
 
+# Override to bind somewhere other than every interface on the default port, e.g.
+# `make run-webserver SAMPLE_WEBSERVER_HOST=127.0.0.1 SAMPLE_WEBSERVER_PORT=8080`, or by exporting
+# the same two names as environment variables before calling make -- `?=` picks up either. Passed
+# straight through to `sample-cli webserver`'s own `--host`/`--port` (sample/cli.py), whose
+# defaults (0.0.0.0:8000) these two just mirror, so an invocation with neither set behaves exactly
+# as before this existed.
+SAMPLE_WEBSERVER_HOST ?= 0.0.0.0
+SAMPLE_WEBSERVER_PORT ?= 8000
+
 run-webserver:
-	@echo "Starting sAMPle ML prediction worker and webserver..."
+	@echo "Starting sAMPle ML prediction worker and webserver on $(SAMPLE_WEBSERVER_HOST):$(SAMPLE_WEBSERVER_PORT)..."
 	@$(RUN) $(ENV_WEB) python -m sample.worker & WORKER_PID=$$!; \
 	trap "kill $$WORKER_PID 2>/dev/null || true" EXIT INT TERM; \
-	$(RUN) $(ENV_WEB) sample-cli webserver
+	$(RUN) $(ENV_WEB) sample-cli webserver --host $(SAMPLE_WEBSERVER_HOST) --port $(SAMPLE_WEBSERVER_PORT)
 
 serialize-records:
 	$(RUN) $(ENV_WEB) python sample/serialize_archive.py
+
+# Register a curator (or an administrator -- they are the same accounts). The username is what
+# signs in; the full name is what the public site shows beside the records this person reviewed,
+# so it is worth filling in. The password is hashed with scrypt before storage and never written
+# to the database in the clear.
+#
+#     make register-user USERNAME=dmartinez USERFULLNAME="Daniela Peres Martinez" \
+#                        PASSWORD='choose-a-long-passphrase' EMAIL=dmartinez@ufpel.edu.br
+#
+# Passing PASSWORD on the command line puts it in the shell history; omit it and the CLI prompts
+# without echo instead, which is the better habit on a shared machine.
+register-user:
+	@if [ -z "$(USERNAME)" ]; then \
+	  echo "USERNAME is required, e.g. make register-user USERNAME=dmartinez USERFULLNAME=\"Daniela Peres Martinez\" EMAIL=d@ufpel.edu.br"; \
+	  exit 1; \
+	fi
+	$(RUN) $(ENV_WEB) sample-cli admin create "$(USERNAME)" \
+	  $(if $(USERFULLNAME),--userfullname "$(USERFULLNAME)",) \
+	  $(if $(EMAIL),--email "$(EMAIL)",) \
+	  $(if $(PASSWORD),--password "$(PASSWORD)",)
+
 
 # --- On-demand maintenance / analysis tools (not part of the linear 1-41 build) ---------------
 # Each is a thin wrapper over a CLI subcommand; see `sample-cli <cmd> --help` for options.
@@ -1193,25 +1225,45 @@ step_51_compare_chemical_spaces:
 step_52_generate_paper_report:
 	$(call run_step,52,Generate Paper Figures and Tables,$(RUN) $(ENV_ML) python paper/generate_dataset_report.py && $(RUN) $(ENV_DOCS) python paper/build_pdf.py,-f,paper/sAMPle.pdf)
 
-step_53_run_webserver:
-	$(call run_step,53,Run Webserver,$(RUN) $(ENV_WEB) python -m sample.worker & WORKER_PID=$$!; trap "kill $$WORKER_PID 2>/dev/null || true" EXIT INT TERM; $(RUN) $(ENV_WEB) sample-cli webserver,-d,data)
+# Human review of what sAMPle extracted, before anything is served or archived. Interactive by
+# design: it opens a web interface and waits, because the point is for a person to read source
+# documents against extracted values. Corrections are staged in data/curation.db and change
+# nothing until they are committed from the interface, so stopping this step with Ctrl-C leaves
+# the release exactly as the pipeline built it.
+#
+# Skip it in an unattended run:  make all SKIP_CURATION=1
+# Review from a different machine: make step_53_curate_records CURATION_HOST=0.0.0.0
+CURATION_HOST ?= 127.0.0.1
+CURATION_PORT ?= 8800
+
+step_53_curate_records:
+ifeq ($(SKIP_CURATION),1)
+	@echo "=== Step 53: Curate Extracted Records - skipped (SKIP_CURATION=1) ==="
+else
+	@echo "=== Step 53: Curate Extracted Records ==="
+	@echo "Review at http://$(CURATION_HOST):$(CURATION_PORT) - commit from the interface, then stop with Ctrl-C."
+	@echo "No account yet?  make register-user USERNAME=<name> USERFULLNAME=\"<full name>\" EMAIL=<address>"
+	$(RUN) $(ENV_WEB) sample-cli curate --host $(CURATION_HOST) --port $(CURATION_PORT)
+endif
+
+step_54_run_webserver:
+	$(call run_step,54,Run Webserver,$(RUN) $(ENV_WEB) python -m sample.worker & WORKER_PID=$$!; trap "kill $$WORKER_PID 2>/dev/null || true" EXIT INT TERM; $(RUN) $(ENV_WEB) sample-cli webserver,-d,data)
 
 # Build the Zenodo archive (sample/zenodo_dump.py). This was a `cp -r` chain until 2026-11-24;
 # `cp -r` MERGES into the existing directory and never deletes, so every file ever removed from the
-# project stayed in the archive for good -- 11 modules that no longer existed, 126 .pyc files, and
-# 28 step_*.sh scripts from a 28-step shell pipeline this has not been for a long time.
-# The command mirrors instead (rsync --delete --delete-excluded), excludes bytecode and the retired
-# models, resolves the environment.yml symlink, and writes VERSION + MANIFEST.json.
+# project stayed in the archive for good -- six modules that no longer existed, plus 126 .pyc files.
+# The command mirrors instead (rsync --delete), excludes __pycache__/*.pyc and the retired models,
+# resolves the environment.yml symlink, and writes VERSION + MANIFEST.json.
 #
 # BUMP raises the release version first, writing it to pyproject.toml, sample/__init__.py and
-# docs/conf.py together, and names the tarball after it (data/zenodo_dump-v<version>.tar.gz) so two
+# docs/conf.py together, and names the tarball after it (data/sAMPle-version-<version>.tar.gz) so two
 # releases cannot share a filename:
-#     make step_54_generate_zenodo_dump BUMP=minor
-#     make step_54_generate_zenodo_dump BUMP=patch INCLUDE_RETIRED=1
+#     make step_55_generate_zenodo_dump BUMP=minor
+#     make step_55_generate_zenodo_dump BUMP=patch INCLUDE_RETIRED=1
 # Without BUMP the version is left alone and the archive is rebuilt in place.
 # The artifact check is MANIFEST.json, not the tarball, whose name now varies with the version.
-step_54_generate_zenodo_dump:
-	$(call run_step,54,Generate Zenodo Dump,$(RUN) $(ENV_WEB) sample-cli generate-zenodo-dump $(if $(BUMP),--bump $(BUMP),) $(if $(INCLUDE_RETIRED),--include-retired,),-f,data/zenodo_dump/MANIFEST.json)
+step_55_generate_zenodo_dump:
+	$(call run_step,55,Generate Zenodo Dump,$(RUN) $(ENV_WEB) sample-cli generate-zenodo-dump $(if $(BUMP),--bump $(BUMP),) $(if $(INCLUDE_RETIRED),--include-retired,),-f,data/zenodo_dump/MANIFEST.json)
 
 docs:
 	@echo "=== Building HTML documentation ==="

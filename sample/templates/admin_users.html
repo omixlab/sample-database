@@ -1,0 +1,265 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <div class="d-flex gap-2 flex-wrap">
+        <a href="/admin" class="btn btn-outline-secondary btn-sm">&larr; Back to Administration</a>
+        <a href="/admin/submissions" class="btn btn-outline-primary btn-sm">Community Submissions</a>
+    </div>
+</div>
+
+<div class="card p-4 mb-4">
+    <h1 class="display-6 fw-bold mb-1"><span class="text-gradient">User &amp; Role Management</span></h1>
+    <p class="text-muted mb-0">
+        Approve registrations, assign or revoke administrator permissions, update user details, remove accounts,
+        or reset a forgotten password to a One-Time Password (OTP). Passwords are stored as one-way scrypt hashes
+        and are never visible to administrators.
+    </p>
+</div>
+
+{% if otp_result %}
+<div class="alert alert-warning border-warning shadow-sm mb-4" role="alert">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+        <div>
+            <h2 class="h6 fw-bold mb-1">One-Time Password Issued for <code>{{ otp_result.username }}</code></h2>
+            <p class="small mb-2">
+                Copy and share this temporary password through a secure channel. It will <strong>not</strong> be shown again.
+                The user is forced to set a new personal password immediately upon signing in.
+            </p>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <code id="issuedOtpValue" class="fs-5 px-3 py-1 rounded bg-dark text-white user-select-all">{{ otp_result.otp }}</code>
+                <button type="button" class="btn btn-sm btn-outline-dark"
+                        onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('issuedOtpValue').textContent).then(() => { this.textContent = 'Copied!'; })">
+                    Copy OTP
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% if message %}<div class="alert alert-success" role="status">{{ message }}</div>{% endif %}
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+
+<div class="card p-3 mb-4">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
+        <div class="btn-group btn-group-sm flex-wrap" role="group" aria-label="Status filter">
+            <a href="/admin/users?status=all&q={{ query|urlencode }}"
+               class="btn {{ 'btn-primary' if status == 'all' else 'btn-outline-secondary' }}">
+                All ({{ counts.all }})
+            </a>
+            <a href="/admin/users?status=pending&q={{ query|urlencode }}"
+               class="btn {{ 'btn-warning' if status == 'pending' else 'btn-outline-secondary' }}">
+                Pending ({{ counts.pending }})
+            </a>
+            <a href="/admin/users?status=approved&q={{ query|urlencode }}"
+               class="btn {{ 'btn-success' if status == 'approved' else 'btn-outline-secondary' }}">
+                Approved ({{ counts.approved }})
+            </a>
+            <a href="/admin/users?status=rejected&q={{ query|urlencode }}"
+               class="btn {{ 'btn-danger' if status == 'rejected' else 'btn-outline-secondary' }}">
+                Declined ({{ counts.rejected }})
+            </a>
+            <a href="/admin/users?status=suspended&q={{ query|urlencode }}"
+               class="btn {{ 'btn-secondary' if status == 'suspended' else 'btn-outline-secondary' }}">
+                Suspended ({{ counts.suspended }})
+            </a>
+        </div>
+        <form method="get" action="/admin/users" class="d-flex gap-2">
+            <input type="hidden" name="status" value="{{ status }}">
+            <input type="search" class="form-control form-control-sm" name="q" value="{{ query }}"
+                   placeholder="Search username, name, institution, email...">
+            <button type="submit" class="btn btn-outline-primary btn-sm">Filter</button>
+        </form>
+    </div>
+</div>
+
+{% if not users %}
+<div class="card p-4 text-center text-muted">
+    No user accounts match the current filter.
+</div>
+{% else %}
+<div class="row g-3">
+    {% for u in users %}
+    <div class="col-12">
+        <div class="card p-4">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+                <div class="flex-grow-1">
+                    <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
+                        <h2 class="h5 fw-bold mb-0">{{ u.full_name }}</h2>
+                        <code class="small">{{ u.username }}</code>
+                        {% if u.username == username %}
+                        <span class="badge bg-info text-dark">you</span>
+                        {% endif %}
+                        <span class="badge {{ 'bg-primary' if u.is_admin else 'bg-secondary' }}">
+                            {{ 'Admin' if u.is_admin else 'Contributor' }}
+                        </span>
+                        <span class="badge {{ 'bg-success' if u.status == 'approved' else ('bg-danger' if u.status == 'rejected' else ('bg-warning text-dark' if u.status == 'pending' else 'bg-secondary')) }}">
+                            {{ u.status }}
+                        </span>
+                        {% if u.must_change_password %}
+                        <span class="badge bg-warning text-dark">OTP Reset Pending</span>
+                        {% endif %}
+                    </div>
+                    <div class="small text-muted">
+                        <strong>Institution:</strong> {{ u.institution }} &middot;
+                        <strong>Email:</strong> <a href="mailto:{{ u.email }}">{{ u.email }}</a> &middot;
+                        <strong>Registered:</strong> {{ u.created_at }}
+                    </div>
+                    {% if u.research_interest %}
+                    <div class="small bg-body-tertiary rounded p-2 mt-2">
+                        <strong>Research focus:</strong> {{ u.research_interest }}
+                    </div>
+                    {% endif %}
+                    {% if u.reviewed_by %}
+                    <div class="small text-muted mt-2">
+                        Last updated by <code>{{ u.reviewed_by }}</code> on {{ u.reviewed_at }}
+                        {% if u.review_note %} &mdash; <em>{{ u.review_note }}</em>{% endif %}
+                    </div>
+                    {% endif %}
+                </div>
+
+                <div class="d-flex flex-column gap-2" style="min-width: 260px;">
+                    <div class="d-flex gap-2 flex-wrap justify-content-end">
+                        <button class="btn btn-outline-primary btn-sm" type="button"
+                                data-bs-toggle="collapse" data-bs-target="#editUser-{{ loop.index }}"
+                                aria-expanded="false">
+                            Edit &amp; Role
+                        </button>
+                        <form method="post" action="/admin/users/{{ u.username }}/reset-password" class="m-0"
+                              onsubmit="return confirm('Reset password for {{ u.username }}? This revokes active sessions and generates a One-Time Password required to be changed on first login.');">
+                            <input type="hidden" name="status" value="{{ status }}">
+                            <input type="hidden" name="q" value="{{ query }}">
+                            <button type="submit" class="btn btn-outline-warning btn-sm text-nowrap">Reset Password (OTP)</button>
+                        </form>
+                        {% if u.username != username %}
+                        <form method="post" action="/admin/users/{{ u.username }}/delete" class="m-0"
+                              onsubmit="return confirm('Permanently remove user {{ u.username }}? This cannot be undone.');">
+                            <input type="hidden" name="status" value="{{ status }}">
+                            <button type="submit" class="btn btn-outline-danger btn-sm text-nowrap">Remove</button>
+                        </form>
+                        {% endif %}
+                    </div>
+
+                    {% if u.status != 'approved' %}
+                    <form method="post" action="/admin/users/{{ u.username }}/approve" class="d-flex gap-2">
+                        <input type="hidden" name="status" value="{{ status }}">
+                        <input type="text" name="review_note" class="form-control form-control-sm"
+                               placeholder="Optional approval note">
+                        <button type="submit" class="btn btn-success btn-sm text-nowrap">Approve</button>
+                    </form>
+                    {% endif %}
+                    {% if u.status == 'pending' %}
+                    <form method="post" action="/admin/users/{{ u.username }}/reject" class="d-flex gap-2">
+                        <input type="hidden" name="status" value="{{ status }}">
+                        <input type="text" name="review_note" class="form-control form-control-sm"
+                               placeholder="Optional decline reason">
+                        <button type="submit" class="btn btn-outline-danger btn-sm text-nowrap">Decline</button>
+                    </form>
+                    {% elif u.status == 'approved' and u.username != username %}
+                    <form method="post" action="/admin/users/{{ u.username }}/suspend" class="d-flex gap-2">
+                        <input type="hidden" name="status" value="{{ status }}">
+                        <input type="text" name="review_note" class="form-control form-control-sm"
+                               placeholder="Optional suspension reason">
+                        <button type="submit" class="btn btn-outline-secondary btn-sm text-nowrap">Suspend</button>
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="collapse mt-3 pt-3 border-top border-secondary-subtle" id="editUser-{{ loop.index }}">
+                <form method="post" action="/admin/users/{{ u.username }}/update" class="row g-2 align-items-end">
+                    <input type="hidden" name="back_status" value="{{ status }}">
+                    <div class="col-md-2">
+                        <label class="form-label small text-muted text-uppercase fw-bold">Username</label>
+                        <input type="text" class="form-control form-control-sm font-monospace"
+                               name="new_username" value="{{ u.username }}" required
+                               pattern="[a-zA-Z0-9][a-zA-Z0-9._-]{2,63}"
+                               title="3-64 characters; letters, digits, dots, hyphens or underscores">
+                        <div class="form-text">Renaming signs this user out of all sessions.</div>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small text-muted text-uppercase fw-bold">Full Name</label>
+                        <input type="text" class="form-control form-control-sm" name="full_name"
+                               value="{{ u.full_name }}" required>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small text-muted text-uppercase fw-bold">Institution</label>
+                        <input type="text" class="form-control form-control-sm" name="institution"
+                               value="{{ u.institution }}" required>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small text-muted text-uppercase fw-bold">Email</label>
+                        <input type="email" class="form-control form-control-sm" name="email"
+                               value="{{ u.email }}" required>
+                    </div>
+                    <div class="col-md-1">
+                        <label class="form-label small text-muted text-uppercase fw-bold">Role</label>
+                        <select class="form-select form-select-sm" name="role">
+                            <option value="contributor" {% if u.role != 'admin' %}selected{% endif %}>Contributor</option>
+                            <option value="admin" {% if u.role == 'admin' %}selected{% endif %}>Admin</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small text-muted text-uppercase fw-bold">Status</label>
+                        <select class="form-select form-select-sm" name="status">
+                            <option value="approved" {% if u.status == 'approved' %}selected{% endif %}>Approved</option>
+                            <option value="pending" {% if u.status == 'pending' %}selected{% endif %}>Pending</option>
+                            <option value="suspended" {% if u.status == 'suspended' %}selected{% endif %}>Suspended</option>
+                            <option value="rejected" {% if u.status == 'rejected' %}selected{% endif %}>Declined</option>
+                        </select>
+                    </div>
+                    <div class="col-12 d-flex justify-content-end mt-2">
+                        <button type="submit" class="btn btn-gradient btn-sm">Save User Changes</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
+
+{% if built_in_admins %}
+<div class="card p-4 mt-4">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <div>
+            <h2 class="h5 fw-bold mb-1">Built-in Administrator Accounts ({{ built_in_admins|length }})</h2>
+            <p class="small text-muted mb-0">
+                Administrators stored in the core <code>admins</code> table. Manage passwords, suspension, and OTP resets from the <a href="/admin">Administration dashboard</a>.
+            </p>
+        </div>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Username</th>
+                    <th>Full Name</th>
+                    <th>Email</th>
+                    <th>Status</th>
+                    <th>Created</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for a in built_in_admins %}
+                <tr>
+                    <td>
+                        <code>{{ a.username }}</code>
+                        {% if a.username == username %}<span class="badge bg-info text-dark ms-1">you</span>{% endif %}
+                        <span class="badge bg-primary ms-1">Admin</span>
+                    </td>
+                    <td class="small">{{ a.full_name or '—' }}</td>
+                    <td class="small">{% if a.email %}<a href="mailto:{{ a.email }}">{{ a.email }}</a>{% else %}—{% endif %}</td>
+                    <td>
+                        {% if a.is_active %}<span class="badge bg-success">active</span>{% else %}<span class="badge bg-warning text-dark">suspended</span>{% endif %}
+                        {% if a.must_change_password %}<span class="badge bg-warning text-dark">OTP Reset Pending</span>{% endif %}
+                    </td>
+                    <td class="small text-muted">{{ a.created_at }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

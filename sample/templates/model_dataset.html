@@ -15,6 +15,91 @@
         built before steps 45-46 started writing this file, have no train/test split to show.</p>
     </div>
 </div>
+{% elif entry.engine == 'esm2_knn' and dataset.knn_validation %}
+{% set kv = dataset.knn_validation %}
+{% set proto = kv.validation_protocol or {} %}
+{% set ht = kv.high_trust_selective or {} %}
+{% set fc = kv.full_coverage or {} %}
+{% set gate = kv.gate or {} %}
+
+<div class="row g-4 mb-4">
+    <div class="col-md-6">
+        <div class="card p-4 h-100">
+            <h2 class="h5 fw-bold mb-3">40% CD-HIT Cross-Validation Corpus</h2>
+            <table class="table table-sm mb-0">
+                <tbody>
+                    <tr><td class="text-muted">Validation protocol</td><td class="text-end fw-semibold">{{ proto.splitting or '5-fold GroupKFold (40% CD-HIT)' }}</td></tr>
+                    <tr><td class="text-muted">Indexed curated peptides</td><td class="text-end fw-bold">{{ "{:,}".format(proto.n_indexed_peptides or dataset.n_samples) }}</td></tr>
+                    <tr><td class="text-muted">40% CD-HIT homology clusters</td><td class="text-end">{{ "{:,}".format(proto.n_cdhit_40_clusters or 0) }}</td></tr>
+                    <tr><td class="text-muted">Evaluated peptides</td><td class="text-end fw-bold">{{ "{:,}".format(dataset.n_samples) }}</td></tr>
+                    {% if dataset.learning_task == 'classification' %}
+                    <tr><td class="text-muted">Positives / negatives</td><td class="text-end">{{ "{:,}".format(dataset.n_positives) }} / {{ "{:,}".format(dataset.n_negatives) }}</td></tr>
+                    {% elif kv.n_measured %}
+                    <tr><td class="text-muted">Measured / evaluable</td><td class="text-end">{{ "{:,}".format(kv.n_measured) }} / {{ "{:,}".format(kv.n_evaluable or dataset.n_samples) }}</td></tr>
+                    {% endif %}
+                    <tr><td class="text-muted">Learning task</td><td class="text-end">{{ dataset.learning_task }}</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card p-4 h-100">
+            <h2 class="h5 fw-bold mb-3">High-Trust Calibration Gate</h2>
+            <span class="badge bg-success mb-3">Served &mdash; 40% CD-HIT Calibrated</span>
+            <table class="table table-sm mb-3">
+                <tbody>
+                    {% if dataset.learning_task == 'classification' %}
+                    <tr><td class="text-muted">High-trust precision</td><td class="text-end fw-bold">{{ "%.1f%%"|format(ht.precision * 100) if ht.precision is not none else '—' }}</td></tr>
+                    <tr><td class="text-muted">High-trust coverage</td><td class="text-end">{{ "%.1f%%"|format(ht.coverage * 100) if ht.coverage is not none else '—' }} ({{ "{:,}".format(ht.n_selected or 0) }})</td></tr>
+                    <tr><td class="text-muted">Gate (min prob / LCB95 / sim / N<sub>eff</sub>)</td><td class="text-end font-monospace small">{{ gate.min_prob }} / {{ gate.min_lcb95 }} / {{ gate.min_mean_sim }} / {{ gate.min_support_neff }}</td></tr>
+                    {% else %}
+                    <tr><td class="text-muted">High-trust MAE / R&sup2;</td><td class="text-end fw-bold">{{ "%.3f"|format(ht.mae) if ht.mae is not none else '—' }} / {{ "%.3f"|format(ht.r2) if ht.r2 is not none else '—' }}</td></tr>
+                    <tr><td class="text-muted">High-trust PI90 coverage</td><td class="text-end">{{ "%.1f%%"|format(ht.pi90_coverage * 100) if ht.pi90_coverage is not none else '—' }}</td></tr>
+                    <tr><td class="text-muted">Gate (min sim / N<sub>eff</sub> / max &sigma; / q90)</td><td class="text-end font-monospace small">{{ gate.min_mean_sim }} / {{ gate.min_neff }} / {{ gate.max_sigma }} / {{ gate.conformal_q90 }}</td></tr>
+                    {% endif %}
+                </tbody>
+            </table>
+            <div class="d-flex gap-2">
+                <a href="/annotate" class="btn btn-sm btn-outline-primary">Open Annotation Suite</a>
+                <a href="/api/v1/annotate/validation" target="_blank" class="btn btn-sm btn-outline-secondary">Full kNN Report (JSON) &#8599;</a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card p-4 mb-4">
+    <h2 class="h5 fw-bold mb-3">Out-of-Fold Validation Metrics</h2>
+    <div class="table-responsive">
+        <table class="table table-striped align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Metric</th><th class="text-end">Value</th><th class="text-end">95% CI / Full-CV</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for metric, value in dataset.holdout.items() %}
+                <tr>
+                    <td class="small">{{ metric }}</td>
+                    <td class="text-end fw-bold">{{ "%.4f"|format(value) }}</td>
+                    <td class="text-end small text-muted">
+                        {% if dataset.holdout_ci95[metric] %}[{{ "%.3f"|format(dataset.holdout_ci95[metric][0]) }}, {{ "%.3f"|format(dataset.holdout_ci95[metric][1]) }}]
+                        {% elif fc and fc[metric] is defined and fc[metric] is not none %}Full CV: {{ "%.4f"|format(fc[metric]) }}
+                        {% else %}—{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+                {% if dataset.y_randomization and dataset.y_randomization.p_value is defined %}
+                <tr>
+                    <td class="small">y-randomization null ROC-AUC (p-value)</td>
+                    <td class="text-end fw-bold">{{ "%.4f"|format(dataset.y_randomization.null_mean_roc_auc) }}</td>
+                    <td class="text-end small font-monospace">p = {{ "%.2e"|format(dataset.y_randomization.p_value) }}</td>
+                </tr>
+                {% endif %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
 {% else %}
 
 <div class="row g-4 mb-4">
@@ -128,6 +213,7 @@
     record</a>.</p>
 </div>
 
+{% if dataset.applicability_domain and dataset.applicability_domain.threshold is defined %}
 <div class="card p-4 mb-4">
     <h2 class="h5 fw-bold mb-3">Applicability domain</h2>
     <p class="small text-muted">A query peptide is IN this model's domain when its mean distance to
@@ -142,6 +228,7 @@
         </tbody>
     </table>
 </div>
+{% endif %}
 
 <div class="card p-4">
     <h2 class="h5 fw-bold mb-3">Training and test peptides</h2>

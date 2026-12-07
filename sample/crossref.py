@@ -38,7 +38,14 @@ import threading
 import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from sample.references import Reference, extract_doi, extract_pmid
+from sample.references import (
+    Reference,
+    extract_doi,
+    extract_pmid,
+    extract_reference_identifiers,
+    format_apa,
+    format_reference_string,
+)
 
 logger = logging.getLogger("sample.crossref")
 
@@ -574,3 +581,248 @@ def backfill_pmids(references: Dict[str, Reference],
         pmid = resolved.get((ref.doi or "").lower())
         out[key] = Reference(**{**ref.__dict__, "pmid": pmid}) if (pmid and not ref.pmid) else ref
     return out
+
+
+def _quick_request(
+    url: str,
+    params: Optional[Dict[str, Any]] = None,
+    timeout: float = 5.0,
+) -> Optional[Any]:
+    """
+    Single-attempt throttled GET for interactive UI and submission lookups so a slow or
+    offline external API never stalls a request with multi-second retry backoffs.
+    """
+    import requests
+
+    host = url.split("/")[2]
+    _throttle(host)
+    try:
+        response = requests.get(
+            url,
+            params=params,
+            timeout=timeout,
+            headers={"User-Agent": user_agent(), "Accept": "application/json"},
+        )
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        return response.json()
+    except Exception as exc:
+        logger.debug(f"Quick lookup request to {url} failed: {exc}")
+        return None
+
+
+def _esummary_record_to_reference(record: Dict[str, Any], pmid: str) -> Reference:
+    """Builds a :class:`Reference` from an NCBI ESummary PubMed record."""
+    authors: List[str] = []
+    for author in record.get("authors") or []:
+        name = (author.get("name") or "").strip()
+        if name:
+            authors.append(name)
+    pubdate = str(record.get("pubdate") or "")
+    year: Optional[int] = None
+    for tok in pubdate.split():
+        if len(tok) == 4 and tok.isdigit():
+            year = int(tok)
+            break
+    doi = extract_doi(_articleids(record).get("doi"))
+    return Reference(
+        pmid=pmid,
+        doi=doi,
+        title=(record.get("title") or "").strip().rstrip(".") or None,
+        authors=authors,
+        journal=(record.get("fulljournalname") or record.get("source") or "").strip() or None,
+        year=year,
+        volume=str(record.get("volume") or "").strip() or None,
+        issue=str(record.get("issue") or "").strip() or None,
+        pages=str(record.get("pages") or "").strip() or None,
+        source_db="PubMed",
+    )
+
+
+def lookup_identifier_pair(
+    *,
+    doi: Optional[str] = None,
+    pmid: Optional[str] = None,
+    query: Optional[str] = None,
+    allow_network: bool = True,
+    timeout: float = 5.0,
+    session: Any = None,
+) -> Dict[str, Any]:
+    """
+    Bidirectionally resolves a DOI <-> PMID pair and bibliographic metadata.
+
+    Checks in order:
+      1. The local ``bibliography`` table (when ``session`` is provided or active).
+      2. ``data/crossref_cache.sqlite`` (``doi2pmid``, ``pmid2doi``, ``work``).
+      3. NCBI E-utilities & CrossRef (when ``allow_network=True``), using single-attempt
+         requests with ``timeout`` so interactive forms stay responsive.
+
+    :returns: Mapping with ``doi``, ``pmid``, ``title``, ``authors``, ``journal``, ``year``,
+        ``apa``, ``url``, ``reference``, and ``found``.
+    """
+    clean_doi, clean_pmid = extract_reference_identifiers(query, doi=doi, pmid=pmid)
+    ref = Reference(doi=clean_doi, pmid=clean_pmid)
+
+    # 1. Local bibliography table lookup
+    def _lookup_local_bib(db_session: Any) -> None:
+        nonlocal ref
+        from sqlalchemy import func, select
+        from sample.models import BibliographyEntry
+
+        row = None
+        if ref.doi:
+            row = db_session.scalars(
+                select(BibliographyEntry).where(func.lower(BibliographyEntry.doi) == ref.doi.lower())
+            ).first()
+        if row is None and ref.pmid:
+            row = db_session.scalars(
+                select(BibliographyEntry).where(BibliographyEntry.pmid == ref.pmid)
+            ).first()
+        if row is not None:
+            local_authors = [a.strip() for a in str(row.authors or "").split(";") if a.strip()]
+            ref = ref.merge(
+                Reference(
+                    pmid=row.pmid or None,
+                    doi=extract_doi(row.doi),
+                    title=row.title or None,
+                    authors=local_authors,
+                    journal=row.journal or None,
+                    year=row.year,
+                    volume=row.volume or None,
+                    issue=row.issue or None,
+                    pages=row.pages or None,
+                    source_db=row.source_db,
+                )
+            )
+
+    if session is not None:
+        try:
+            _lookup_local_bib(session)
+        except Exception as exc:
+            logger.debug(f"Local session bibliography lookup skipped: {exc}")
+
+    # 2. Persistent cache lookup
+    try:
+        if ref.doi and not ref.pmid:
+            hit, cached_pmid = cache_get("doi2pmid", ref.doi.lower())
+            if hit and cached_pmid:
+                ref.pmid = str(cached_pmid)
+        if ref.pmid and not ref.doi:
+            hit, cached_doi = cache_get("pmid2doi", str(ref.pmid))
+            if hit and cached_doi:
+                ref.doi = extract_doi(cached_doi)
+        if ref.doi:
+            hit, work_msg = cache_get("work", ref.doi.lower())
+            if hit and isinstance(work_msg, dict):
+                ref = ref.merge(work_to_reference(work_msg))
+    except Exception as exc:
+        logger.debug(f"Crossref sqlite cache lookup skipped: {exc}")
+
+    # 3. Live NCBI E-utilities / CrossRef lookup when requested
+    if allow_network and (ref.doi or ref.pmid):
+        if ref.doi and not ref.pmid:
+            search = _quick_request(
+                f"{EUTILS}/esearch.fcgi",
+                params={
+                    **ncbi_params(),
+                    "db": "pubmed",
+                    "retmode": "json",
+                    "retmax": 5,
+                    "term": f'"{ref.doi}"[AID]',
+                },
+                timeout=timeout,
+            )
+            found_ids = ((search or {}).get("esearchresult") or {}).get("idlist") or []
+            if found_ids:
+                summary = _quick_request(
+                    f"{EUTILS}/esummary.fcgi",
+                    params={
+                        **ncbi_params(),
+                        "db": "pubmed",
+                        "id": ",".join(str(x) for x in found_ids),
+                        "retmode": "json",
+                    },
+                    timeout=timeout,
+                )
+                result = (summary or {}).get("result") or {}
+                matched_pmid: Optional[str] = None
+                for uid in result.get("uids", []):
+                    rec = result.get(uid) or {}
+                    rec_doi = extract_doi(_articleids(rec).get("doi"))
+                    if rec_doi and rec_doi.lower() == ref.doi.lower():
+                        matched_pmid = str(uid)
+                        ref = ref.merge(_esummary_record_to_reference(rec, matched_pmid))
+                        break
+                if search is not None and summary is not None:
+                    try:
+                        cache_put("doi2pmid", ref.doi.lower(), matched_pmid)
+                        if matched_pmid:
+                            cache_put("pmid2doi", matched_pmid, ref.doi.lower())
+                    except Exception:
+                        pass
+            elif search is not None:
+                try:
+                    cache_put("doi2pmid", ref.doi.lower(), None)
+                except Exception:
+                    pass
+
+        if ref.pmid and not ref.doi:
+            summary = _quick_request(
+                f"{EUTILS}/esummary.fcgi",
+                params={
+                    **ncbi_params(),
+                    "db": "pubmed",
+                    "id": str(ref.pmid),
+                    "retmode": "json",
+                },
+                timeout=timeout,
+            )
+            result = (summary or {}).get("result") or {}
+            rec = result.get(str(ref.pmid))
+            if isinstance(rec, dict):
+                resolved_doi = extract_doi(_articleids(rec).get("doi"))
+                ref = ref.merge(_esummary_record_to_reference(rec, str(ref.pmid)))
+                if resolved_doi:
+                    ref.doi = resolved_doi
+                try:
+                    cache_put("pmid2doi", str(ref.pmid), resolved_doi)
+                    if resolved_doi:
+                        cache_put("doi2pmid", resolved_doi.lower(), str(ref.pmid))
+                except Exception:
+                    pass
+
+        if ref.doi and (not ref.title or not ref.journal):
+            hit, work_msg = (False, None)
+            try:
+                hit, work_msg = cache_get("work", ref.doi.lower())
+            except Exception:
+                pass
+            if not hit:
+                body = _quick_request(f"{CROSSREF_API}/{ref.doi.lower()}", timeout=timeout)
+                work_msg = (body or {}).get("message") if isinstance(body, dict) else None
+                if body is not None or work_msg is not None:
+                    try:
+                        cache_put("work", ref.doi.lower(), work_msg)
+                    except Exception:
+                        pass
+            if isinstance(work_msg, dict):
+                ref = ref.merge(work_to_reference(work_msg))
+
+    apa = format_apa(ref) if (ref.title or ref.authors or ref.journal) else ""
+    ref_str = format_reference_string(ref.title, ref.doi, ref.pmid)
+    return {
+        "doi": ref.doi,
+        "pmid": ref.pmid,
+        "title": ref.title,
+        "authors": list(ref.authors),
+        "journal": ref.journal,
+        "year": ref.year,
+        "volume": ref.volume,
+        "issue": ref.issue,
+        "pages": ref.pages,
+        "apa": apa,
+        "url": ref.url(),
+        "reference": ref_str,
+        "found": bool(ref.doi or ref.pmid),
+    }

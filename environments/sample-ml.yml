@@ -24,6 +24,14 @@ channels:
 dependencies:
   - python=3.11
   - pip
+  # sample.ml_models._cluster_groups prefers sample.families.cluster_cdhit over the PepMatch
+  # route whenever it is on PATH -- GROUPING_IDENTITY (40%) sits below what PepMatch's capped
+  # mismatch budget can deliver for anything longer than a few residues. A conda (bioconda)
+  # package, not a PyPI one -- it has no wheel at all, so listing it under the `pip:` block below
+  # instead of here makes the whole env creation fail outright (`ERROR: No matching distribution
+  # found for cd-hit`) rather than degrade; this is what the bioconda channel line at the top of
+  # this file was actually added for.
+  - cd-hit
   - pip:
       # Core data handling
       - pandas
@@ -77,12 +85,8 @@ dependencies:
       # every test exercising it had been running under a DIFFERENT env (`sample`) that happened
       # to have this installed ad hoc, which is why it went unnoticed until traced directly.
       - pepmatch
-      # sample.ml_models._cluster_groups prefers sample.families.cluster_cdhit over the PepMatch
-      # route above whenever it is on PATH -- GROUPING_IDENTITY (40%) sits below what PepMatch's
-      # capped mismatch budget can deliver for anything longer than a few residues. Absent this,
-      # the split still completes (PepMatch fallback, with a logged warning), just clustered at a
-      # higher effective identity than the 40% the split is supposed to be reduced to.
-      - cd-hit
+      # cd-hit (cluster_cdhit()'s own binary) is declared in the conda `dependencies:` list
+      # above, not here -- it has no PyPI distribution at all; see that entry's own comment.
 
       # ESM-2 embeddings are re-read for the UMAP projections in the EDA step, and (step 42) for
       # sample.esm_finetune's full end-to-end fine-tune of the ESM-2 backbone itself (unlike every

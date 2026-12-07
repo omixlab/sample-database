@@ -23,7 +23,7 @@ import os
 import re
 import sqlite3
 import time
-from typing import Any, Dict, List, Optional, Pattern, Tuple
+from typing import Any, Dict, List, Optional, Pattern, Sequence, Tuple
 
 logger = logging.getLogger("sample.db")
 
@@ -162,6 +162,72 @@ def _decoy_clause(include_decoys: bool, alias: str = "p") -> str:
     return "" if include_decoys else f" AND COALESCE({alias}.is_decoy, 0) = 0"
 
 
+#: Assay-metric placeholders that carry no measurement. Sources that print a dash where a metric
+#: belongs are loaded verbatim, and the rows behind that dash are almost entirely the 1111111.0
+#: "no value" sentinel with no unit at all (6,293 of 6,300 at v1.0.0), so they are noise wherever
+#: a record is listed. :func:`target_facets` already dropped the dash from the metric chooser; the
+#: record queries did not, which is how a filter the user could not select still had rows behind
+#: it. NULL and empty metrics are deliberately NOT included: that is a much larger class (20,497
+#: rows) and removing it from display is a separate decision.
+PLACEHOLDER_METRIC: str = "-"
+
+
+def _has_activity_type_column(conn: Any) -> bool:
+    """Returns True when the connected database exposes ``activities.activity_type``."""
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(activities)").fetchall()}
+        return "activity_type" in cols
+    except Exception:
+        return False
+
+
+def _placeholder_metric_clause(alias: str = "a", has_metric_col: bool = True) -> str:
+    """
+    :param alias: Table alias for ``activities``; pass ``""`` for an unaliased query.
+    :param has_metric_col: False when the connected database has no ``activities.activity_type``
+        column at all, in which case there is nothing to filter and the clause must be empty --
+        a reduced database would otherwise raise ``OperationalError`` rather than degrade.
+    :returns: A SQL fragment to append to a ``WHERE`` clause, dropping rows whose assay metric is
+        :data:`PLACEHOLDER_METRIC`. Applied at the query layer rather than in each template so
+        that pages, exports and the REST API cannot disagree about what exists.
+    """
+    if not has_metric_col:
+        return ""
+    column = f"{alias}.activity_type" if alias else "activity_type"
+    return f" AND TRIM(COALESCE({column}, '')) <> '{PLACEHOLDER_METRIC}'"
+
+
+#: Unit spellings that denote the same unit, keyed by the canonical label the forms offer. The
+#: release carries both ASCII and micro-sign forms ("uM" and "µM", "ug/mL" and "µg/ml") because
+#: the sources do, so any filter on a unit has to match the whole group or it silently drops most
+#: of the rows it should return.
+UNIT_SYNONYMS: Dict[str, Tuple[str, ...]] = {
+    "uM": ("um", "\u00b5m", "\u03bcm", "umol/l", "\u00b5mol/l"),
+    "ug/mL": ("ug/ml", "\u00b5g/ml", "\u03bcg/ml", "mcg/ml"),
+    "mg/mL": ("mg/ml", "mg/l"),
+    "nM": ("nm", "nmol/l"),
+    "ng/mL": ("ng/ml",),
+    "%": ("%", "percent", "percentage"),
+}
+
+
+def _unit_clause(unit: str, alias: str = "a") -> Tuple[str, List[Any]]:
+    """
+    A SQL fragment restricting to one unit, covering every spelling of it.
+
+    :param unit: A key of :data:`UNIT_SYNONYMS`, or any other unit matched literally.
+    :param alias: Table alias for the activities table.
+    :returns: ``(clause, params)``; the clause begins with ``" AND "``.
+    """
+    wanted = unit.strip().lower()
+    group = next((syns for label, syns in UNIT_SYNONYMS.items()
+                  if label.lower() == wanted or wanted in syns), None)
+    if group is None:
+        return f" AND lower({alias}.unit) = ?", [wanted]
+    marks = ", ".join("?" * len(group))
+    return f" AND lower({alias}.unit) IN ({marks})", list(group)
+
+
 def search_peptides(query_str: str = "", activity_group: str = "", target: str = "",
                     mechanism: str = "", metric: str = "", unit: str = "",
                     limit: int = 100, offset: int = 0, include_decoys: bool = False,
@@ -223,16 +289,9 @@ def search_peptides(query_str: str = "", activity_group: str = "", target: str =
         where += " AND lower(a.activity_type) = ?"
         params.append(metric.lower())
     if unit:
-        u_norm = unit.strip().lower()
-        if u_norm in ("µm", "um", "umol/l", "μm"):
-            where += " AND (lower(a.unit) IN ('um', 'umol/l') OR a.unit IN ('µM', 'μM', 'uM', 'umol/L'))"
-        elif u_norm in ("ug/ml", "µg/ml", "μg/ml", "mcg/ml"):
-            where += " AND (lower(a.unit) IN ('ug/ml', 'mcg/ml') OR a.unit IN ('µg/ml', 'μg/ml', 'ug/mL', 'µg/mL'))"
-        elif u_norm in ("%", "percentage", "percent"):
-            where += " AND (lower(a.unit) IN ('%', 'percentage', 'percent') OR a.unit = '%')"
-        else:
-            where += " AND lower(a.unit) = ?"
-            params.append(u_norm)
+        clause, unit_params = _unit_clause(unit)
+        where += clause
+        params.extend(unit_params)
 
     joins = """
         FROM peptides p
@@ -252,6 +311,380 @@ def search_peptides(query_str: str = "", activity_group: str = "", target: str =
         _close(conn)
 
     return [_with_reference(dict(r)) for r in rows], int(total)
+
+
+def sequences_for(entry_ids: Sequence[str], db_path: Optional[str] = None) -> Dict[str, str]:
+    """
+    Full sequences of released peptides, keyed by entry id.
+
+    For hits that name a peptide without carrying its sequence: BLAST and embedding hits carry
+    only an id, and a PepMatch hit carries the matched window rather than the whole peptide.
+
+    :param entry_ids: Ids to resolve; duplicates and blanks are ignored.
+    :param db_path: Database file; :func:`default_db_path` when omitted.
+    :returns: ``{entry_id: sequence}``. Decoys and unknown ids are absent rather than ``None``.
+    """
+    ids = [str(e) for e in dict.fromkeys(entry_ids) if e]
+    found: Dict[str, str] = {}
+    if not ids:
+        return found
+    conn = get_connection(db_path)
+    try:
+        # Chunked to stay under SQLite's bound-parameter limit (999 on older builds).
+        for start in range(0, len(ids), 900):
+            chunk = ids[start:start + 900]
+            marks = ", ".join("?" * len(chunk))
+            for entry_id, sequence in conn.execute(
+                    f"SELECT p.entry_id, p.sequence FROM peptides p "
+                    f"WHERE p.entry_id IN ({marks})" + _decoy_clause(False), chunk):
+                found[entry_id] = sequence
+    finally:
+        _close(conn)
+    return found
+
+
+
+def descriptors_for(entry_ids: Sequence[str],
+                    db_path: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+    """
+    The stored physicochemical descriptors of released peptides, keyed by entry id.
+
+    :param entry_ids: Ids to resolve; duplicates and blanks are ignored.
+    :param db_path: Database file; :func:`default_db_path` when omitted.
+    :returns: ``{entry_id: {column: value}}`` over whichever descriptor columns the database has,
+        minus the anomaly-detector outputs, which describe the corpus rather than the peptide.
+        Empty when the database predates the descriptors table.
+    """
+    ids = [str(e) for e in dict.fromkeys(entry_ids) if e]
+    found: Dict[str, Dict[str, Any]] = {}
+    conn = get_connection(db_path)
+    try:
+        if not ids or not _has_table(conn, "descriptors"):
+            return found
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(descriptors)")
+                   if row[1] not in ("entry_id", "is_anomaly", "anomaly_score")]
+        if not columns:
+            return found
+        select = ", ".join(f"d.{c}" for c in columns)
+        for start in range(0, len(ids), 900):
+            chunk = ids[start:start + 900]
+            marks = ", ".join("?" * len(chunk))
+            for row in conn.execute(
+                    f"SELECT d.entry_id, {select} FROM descriptors d "
+                    f"JOIN peptides p ON p.entry_id = d.entry_id "
+                    f"WHERE d.entry_id IN ({marks})" + _decoy_clause(False), chunk):
+                found[row[0]] = dict(zip(columns, row[1:]))
+    finally:
+        _close(conn)
+    return found
+
+#: Columns the Biological Targets table can be ranked by, mapped to the SQL each orders by. A
+#: whitelist because the key arrives in a query string and lands in ORDER BY, where a bound
+#: parameter cannot go. ``value`` ranks by the molar-normalised concentration rather than the
+#: reported number, so 2 uM and 16 ug/mL compare by amount rather than by digits.
+TARGET_ACTIVITY_SORTS: Dict[str, str] = {
+    "entry_id": "p.entry_id",
+    "length": "length(p.sequence)",
+    "activity": "lower(a.activity_group)",
+    "metric": "lower(a.activity_type)",
+    "value": "a.value_mM",
+    "potency": "a.potency",
+    "target": "lower(a.target_organism)",
+}
+
+#: Default ranking: most potent first, i.e. the highest ``-log10[M]``.
+DEFAULT_TARGET_SORT = "potency"
+
+
+def _like_literal(text: str) -> str:
+    """Escapes LIKE's wildcards in ``text`` for a pattern written with ``ESCAPE '\\'``."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _has_anomaly_column(conn: Any) -> bool:
+    """Returns True when the connected database exposes ``descriptors.is_anomaly``."""
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(descriptors)").fetchall()}
+        return "is_anomaly" in cols
+    except Exception:
+        return False
+
+
+def _anomaly_clause(exclude_anomalies: bool, has_anomaly_col: bool = True) -> str:
+    """SQL predicate filtering out Isolation Forest anomaly-flagged peptides."""
+    if not exclude_anomalies or not has_anomaly_col:
+        return ""
+    return " AND NOT EXISTS (SELECT 1 FROM descriptors d WHERE d.entry_id = p.entry_id AND d.is_anomaly = 1)"
+
+
+def _target_filter(target: str, include_strains: bool, activity_group: str = "",
+                   metric: str = "", unit: str = "",
+                   exclude_anomalies: bool = False,
+                   has_anomaly_col: bool = True) -> Tuple[str, List[Any]]:
+    """
+    The WHERE clause selecting released peptides' activities against one target.
+
+    :param target: A ``target_organism`` value, exactly as stored.
+    :param include_strains: Also match names that extend ``target`` by a space-separated suffix,
+        so "Mycobacterium tuberculosis" covers "Mycobacterium tuberculosis H37Rv" and a cell line
+        covers its sub-lines. Strains are stored as their own values, so an exact match alone
+        would show a species without its most-studied strains.
+    :param activity_group: Restrict to one activity class.
+    :param metric: Restrict to one assay type (``activity_type``).
+    :param unit: Restrict to one reported unit, covering every spelling of it. Measurements in
+        different units are not comparable, so any analysis that ranks or correlates them must
+        fix this rather than rely on the molar conversion (see :mod:`sample.sar`).
+    :param exclude_anomalies: Drop sequences flagged with ``descriptors.is_anomaly = 1``.
+    :returns: ``(where_clause, params)``.
+    """
+    params: List[Any] = [target]
+    if include_strains:
+        where = "WHERE (a.target_organism = ? OR a.target_organism LIKE ? ESCAPE '\\')"
+        params.append(_like_literal(target) + " %")
+    else:
+        where = "WHERE a.target_organism = ?"
+    where += _decoy_clause(False)
+    where += _anomaly_clause(exclude_anomalies, has_anomaly_col=has_anomaly_col)
+    where += _placeholder_metric_clause()
+    if activity_group:
+        where += " AND lower(a.activity_group) = ?"
+        params.append(activity_group.strip().lower())
+    if metric:
+        where += " AND lower(a.activity_type) = ?"
+        params.append(metric.strip().lower())
+    if unit:
+        clause, unit_params = _unit_clause(unit)
+        where += clause
+        params.extend(unit_params)
+    return where, params
+
+
+@functools.lru_cache(maxsize=8)
+def _target_rollup(db_path: Optional[str] = None,
+                   exclude_anomalies: bool = False) -> Tuple[Dict[str, Any], ...]:
+    """
+    Every target, with strains and sub-lines folded into the organism they belong to.
+
+    A strain is stored as its own ``target_organism`` string, so grouping by that column alone
+    listed "Escherichia coli ATCC 25922" (9,065 activities) and "Escherichia coli" (4,432) as
+    separate, unequal targets -- and the strain looked like the larger organism. Here a name is
+    folded into the shortest existing target name it extends by a whole space-separated suffix,
+    which is the same rule :func:`_target_filter` applies when a detail page includes strains,
+    so the index count and the page it opens agree.
+
+    The parent must itself be at least a binomial. Bare genus names ("Staphylococcus") are also
+    stored as targets, and allowing one as a parent would fold *S. aureus* together with
+    *S. epidermidis* -- different organisms with different susceptibilities.
+
+    Cell lines are unaffected, which is the point of folding by name rather than by taxon: every
+    human line shares taxid 9606, so a taxonomic rollup would collapse HeLa, MCF-7 and A549 into
+    one "Homo sapiens" row, while by name "Human cervical carcinoma HeLa" and "Human breast
+    adenocarcinoma MCF-7" stay the distinct targets a reader is looking for.
+
+    Cached because it reads every distinct target name once; :func:`sample.sar.clear_cache` and
+    a process restart are what drop it.
+
+    :param db_path: Database file; :func:`default_db_path` when omitted.
+    :param exclude_anomalies: When True, exclude sequences flagged as anomalies.
+    :returns: One row per folded target, each with ``target``, ``taxid``, ``n_peptides``,
+        ``n_activities`` and ``n_names`` (how many stored names folded into it).
+    """
+    conn = get_connection(db_path)
+    try:
+        anom_sql = _anomaly_clause(exclude_anomalies, _has_anomaly_column(conn))
+        raw = conn.execute(
+            "SELECT a.target_organism AS name, MIN(a.target_taxid) AS taxid, "
+            "COUNT(DISTINCT a.entry_id) AS n_peptides, COUNT(*) AS n_activities "
+            "FROM activities a JOIN peptides p ON p.entry_id = a.entry_id "
+            "WHERE a.target_organism IS NOT NULL AND trim(a.target_organism) != ''"
+            + _decoy_clause(False) + anom_sql + _placeholder_metric_clause()
+            + " GROUP BY a.target_organism").fetchall()
+    finally:
+        _close(conn)
+
+    names = {row["name"] for row in raw}
+
+    def parent(name: str) -> str:
+        parts = name.split()
+        for i in range(2, len(parts)):
+            candidate = " ".join(parts[:i])
+            if candidate in names:
+                return candidate
+        return name
+
+    # Peptide counts cannot simply be summed: one peptide measured against two strains of the
+    # same organism is one peptide for the organism, not two. The ids are re-counted per group.
+    folded: Dict[str, Dict[str, Any]] = {}
+    members: Dict[str, List[str]] = {}
+    for row in raw:
+        key = parent(row["name"])
+        members.setdefault(key, []).append(row["name"])
+        entry = folded.setdefault(key, {"target": key, "taxid": row["taxid"],
+                                        "n_peptides": 0, "n_activities": 0, "n_names": 0})
+        entry["n_activities"] += row["n_activities"]
+        entry["n_names"] += 1
+        if entry["taxid"] is None:
+            entry["taxid"] = row["taxid"]
+
+    conn = get_connection(db_path)
+    try:
+        anom_sql = _anomaly_clause(exclude_anomalies, _has_anomaly_column(conn))
+        for key, group in members.items():
+            if len(group) == 1:
+                folded[key]["n_peptides"] = next(
+                    r["n_peptides"] for r in raw if r["name"] == key)
+                continue
+            marks = ", ".join("?" * len(group))
+            folded[key]["n_peptides"] = conn.execute(
+                f"SELECT COUNT(DISTINCT a.entry_id) FROM activities a "
+                f"JOIN peptides p ON p.entry_id = a.entry_id "
+                f"WHERE a.target_organism IN ({marks})" + _decoy_clause(False) + anom_sql
+                + _placeholder_metric_clause(),
+                group).fetchone()[0]
+    finally:
+        _close(conn)
+
+    return tuple(folded.values())
+
+
+def list_targets(query_str: str = "", sort: str = "activities", limit: int = 100,
+                 offset: int = 0, exclude_anomalies: bool = False,
+                 db_path: Optional[str] = None
+                 ) -> Tuple[List[Dict[str, Any]], int]:
+    """
+    Every organism and cell line released peptides were measured against, strains folded in.
+
+    :param query_str: Case-insensitive substring of the target name.
+    :param sort: ``"activities"`` (most measured first), ``"peptides"`` or ``"name"``.
+    :param limit: Rows returned.
+    :param offset: Rows to skip.
+    :param exclude_anomalies: Exclude sequences flagged as Isolation Forest anomalies.
+    :param db_path: Database file; :func:`default_db_path` when omitted.
+    :returns: ``(rows, total_targets)``; see :func:`_target_rollup` for a row's shape. Counts
+        cover released peptides only.
+    """
+    rows = [dict(r) for r in _target_rollup(db_path, bool(exclude_anomalies))]
+    needle = query_str.strip().lower()
+    if needle:
+        rows = [r for r in rows if needle in r["target"].lower()]
+    key = {
+        "name": lambda r: (r["target"].lower(),),
+        "peptides": lambda r: (-r["n_peptides"], r["target"].lower()),
+    }.get(sort, lambda r: (-r["n_activities"], r["target"].lower()))
+    rows.sort(key=key)
+    start = max(0, int(offset))
+    return rows[start:start + int(limit)], len(rows)
+
+
+def target_facets(target: str, include_strains: bool = True, activity_group: str = "",
+                  metric: str = "", exclude_anomalies: bool = False,
+                  db_path: Optional[str] = None
+                  ) -> Dict[str, List[Tuple[str, int]]]:
+    """
+    The activity classes, assay metrics and units measured against one target, for its menus.
+
+    The unit facet is counted under the current activity-class and metric selection, because the
+    units available depend on them: a hemolysis assay reports percentages where an MIC reports
+    concentrations, and offering a unit that yields nothing is worse than not offering it.
+
+    :param target: A ``target_organism`` value, exactly as stored.
+    :param include_strains: See :func:`_target_filter`.
+    :param activity_group: Narrows the unit facet only.
+    :param metric: Narrows the unit facet only.
+    :param exclude_anomalies: Exclude sequences flagged as Isolation Forest anomalies.
+    :param db_path: Database file; :func:`default_db_path` when omitted.
+    :returns: ``{"activity_groups": [...], "metrics": [...], "units": [...]}``, each a list of
+        ``(name, count)`` sorted by count, blanks left out.
+    """
+    joins = "FROM activities a JOIN peptides p ON p.entry_id = a.entry_id"
+    conn = get_connection(db_path)
+    try:
+        has_anom = _has_anomaly_column(conn)
+        where, params = _target_filter(
+            target, include_strains, exclude_anomalies=exclude_anomalies, has_anomaly_col=has_anom
+        )
+        facets: Dict[str, List[Tuple[str, int]]] = {}
+        for key, column in (("activity_groups", "a.activity_group"),
+                            ("metrics", "a.activity_type")):
+            facets[key] = [(name, n) for name, n in conn.execute(
+                f"SELECT {column}, COUNT(*) AS n {joins} {where} AND {column} IS NOT NULL "
+                f"AND trim({column}) NOT IN ('', '-') GROUP BY {column} ORDER BY n DESC",
+                params).fetchall()]
+
+        # Units are grouped by canonical label, so "uM" and "µM" are offered once, not twice.
+        unit_where, unit_params = _target_filter(
+            target, include_strains, activity_group, metric,
+            exclude_anomalies=exclude_anomalies, has_anomaly_col=has_anom
+        )
+        counts: Dict[str, int] = {}
+        for raw, n in conn.execute(
+                f"SELECT a.unit, COUNT(*) AS n {joins} {unit_where} AND a.unit IS NOT NULL "
+                f"AND trim(a.unit) NOT IN ('', '-') GROUP BY a.unit", unit_params).fetchall():
+            spelling = str(raw).strip().lower()
+            label = next((canonical for canonical, syns in UNIT_SYNONYMS.items()
+                          if canonical.lower() == spelling or spelling in syns), str(raw).strip())
+            counts[label] = counts.get(label, 0) + n
+        facets["units"] = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    finally:
+        _close(conn)
+    return facets
+
+
+def target_activities(target: str, include_strains: bool = True, activity_group: str = "",
+                      metric: str = "", unit: str = "", sort: str = DEFAULT_TARGET_SORT,
+                      descending: bool = True, limit: Optional[int] = 100, offset: int = 0,
+                      exclude_anomalies: bool = False,
+                      db_path: Optional[str] = None) -> Tuple[List[Dict[str, Any]], int, int]:
+    """
+    Released peptides' measured activities against one target, one row per measurement.
+
+    :param target: A ``target_organism`` value, exactly as stored.
+    :param include_strains: See :func:`_target_filter`.
+    :param activity_group: Restrict to one activity class.
+    :param metric: Restrict to one assay type.
+    :param unit: Restrict to one reported unit, covering every spelling of it.
+    :param sort: A key of :data:`TARGET_ACTIVITY_SORTS`; anything else ranks by
+        :data:`DEFAULT_TARGET_SORT`. Rows without a value for the key sort last either way.
+    :param descending: Rank direction.
+    :param limit: Rows returned, or ``None`` for all of them (an export).
+    :param offset: Rows to skip.
+    :param exclude_anomalies: Exclude sequences flagged as Isolation Forest anomalies.
+    :param db_path: Database file; :func:`default_db_path` when omitted.
+    :returns: ``(rows, total_activities, total_peptides)``. ``value_uM`` is the molar-normalised
+        concentration in micromolar, ``potency`` is ``-log10[M]``; both are ``None`` where the
+        measurement has no molar form (a percentage, an unconvertible unit).
+    """
+    column = TARGET_ACTIVITY_SORTS.get(sort, TARGET_ACTIVITY_SORTS[DEFAULT_TARGET_SORT])
+    direction = "DESC" if descending else "ASC"
+    joins = "FROM activities a JOIN peptides p ON p.entry_id = a.entry_id"
+    conn = get_connection(db_path)
+    try:
+        has_anom = _has_anomaly_column(conn)
+        where, params = _target_filter(
+            target, include_strains, activity_group, metric, unit,
+            exclude_anomalies=exclude_anomalies, has_anomaly_col=has_anom
+        )
+        anom_select = (
+            ", COALESCE((SELECT d.is_anomaly FROM descriptors d WHERE d.entry_id = p.entry_id LIMIT 1), 0) AS is_anomaly"
+            if has_anom else ", 0 AS is_anomaly"
+        )
+        total, peptides = conn.execute(
+            f"SELECT COUNT(*), COUNT(DISTINCT a.entry_id) {joins} {where}", params).fetchone()
+        rows = conn.execute(
+            f"SELECT p.entry_id, p.sequence, length(p.sequence) AS length, a.activity_group, "
+            f"a.activity_type, a.value, a.unit, a.value_mM * 1000.0 AS value_uM, a.potency, "
+            f"a.target_organism, a.target_taxid{anom_select} {joins} {where} "
+            f"ORDER BY ({column}) IS NULL, {column} {direction}, p.entry_id ASC, a.id ASC "
+            f"LIMIT ? OFFSET ?",
+            params + [-1 if limit is None else int(limit), int(offset)]).fetchall()
+    finally:
+        _close(conn)
+    out_rows = []
+    for r in rows:
+        d = dict(r)
+        d["is_anomaly"] = bool(d.get("is_anomaly"))
+        out_rows.append(d)
+    return out_rows, int(total), int(peptides)
 
 
 def full_text_search(query_str: str, limit: int = 100, offset: int = 0,
@@ -519,7 +952,9 @@ def get_peptide(entry_id: str, include_decoys: bool = False,
         peptide["descriptors"] = dict(descriptor_row) if descriptor_row else {}
 
         peptide["activities"] = [_with_taxonomy_link(dict(r)) for r in conn.execute(
-            "SELECT * FROM activities WHERE entry_id = ?", (entry_id,)).fetchall()]
+            "SELECT * FROM activities WHERE entry_id = ?"
+            + _placeholder_metric_clause("", _has_activity_type_column(conn)),
+            (entry_id,)).fetchall()]
 
         peptide["bibliography"] = _bibliography_for(conn, entry_id)
         _attach_activity_citations(conn, peptide)
@@ -774,6 +1209,119 @@ def family_members(family_id: str, limit: int = 100, offset: int = 0,
     return [_with_reference(dict(r)) for r in rows], int(total)
 
 
+def get_family_peptides(family_id: str, entry_ids: Optional[List[str]] = None,
+                        db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """
+    Returns full metadata for all peptides in a family (descriptors, organism, primary name, source).
+
+    Combines members recorded in the `peptide_families` database table with any entry IDs
+    present in the alignment file, ensuring all relevant peptides are catalogued and returned.
+
+    :param family_id: Pfam accession or SAMPLE cluster id.
+    :param entry_ids: Optional entry IDs from alignment if family table is unpopulated or partial.
+    :param db_path: Database file; :func:`default_db_path` when omitted.
+    :returns: List of dicts with entry_id, sequence, length, primary_name, source_organism,
+        molecular_weight, charge, logp, source.
+    """
+    import math
+
+    conn = get_connection(db_path)
+    try:
+        has_pf = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='peptide_families'"
+        ).fetchone()
+        has_desc = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='descriptors'"
+        ).fetchone()
+        has_names = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='peptide_names'"
+        ).fetchone()
+
+        desc_join = "LEFT JOIN descriptors d ON d.entry_id = p.entry_id" if has_desc else ""
+        desc_cols = (
+            ", d.molecular_weight, d.charge, d.logp"
+            if has_desc
+            else ", NULL AS molecular_weight, NULL AS charge, NULL AS logp"
+        )
+
+        names_join = (
+            "LEFT JOIN (SELECT entry_id, name FROM peptide_names WHERE name_kind = 'primary' GROUP BY entry_id) n ON n.entry_id = p.entry_id"
+            if has_names
+            else ""
+        )
+        names_col = ", n.name AS primary_name" if has_names else ", NULL AS primary_name"
+
+        where_clauses = []
+        params = []
+        if has_pf:
+            where_clauses.append("p.entry_id IN (SELECT entry_id FROM peptide_families WHERE family_id = ?)")
+            params.append(family_id)
+        if entry_ids:
+            placeholders = ",".join("?" for _ in entry_ids)
+            where_clauses.append(f"p.entry_id IN ({placeholders})")
+            params.extend(entry_ids)
+
+        if where_clauses:
+            where_combined = " OR ".join(where_clauses)
+            query = f"""
+                SELECT p.entry_id, p.sequence, p.source, p.source_organism {desc_cols} {names_col}
+                FROM peptides p
+                {desc_join}
+                {names_join}
+                WHERE ({where_combined}) AND (p.is_decoy = 0 OR p.is_decoy IS NULL)
+                ORDER BY p.entry_id ASC
+            """
+            rows = conn.execute(query, tuple(params)).fetchall()
+        else:
+            rows = []
+
+        cols = [
+            "entry_id", "sequence", "source", "source_organism",
+            "molecular_weight", "charge", "logp", "primary_name"
+        ]
+        result = []
+        for r in rows:
+            d = dict(zip(cols, r))
+            seq = d.get("sequence") or ""
+            d["length"] = len(seq)
+            for k, prec in (("molecular_weight", 1), ("charge", 2), ("logp", 2)):
+                val = d.get(k)
+                if val is not None:
+                    try:
+                        fval = float(val)
+                        d[k] = None if (math.isnan(fval) or math.isinf(fval)) else round(fval, prec)
+                    except (ValueError, TypeError):
+                        d[k] = None
+                else:
+                    d[k] = None
+            result.append(d)
+
+        # Synthesize fallback rows for alignment entries not found in the peptides table
+        found_ids = {item["entry_id"] for item in result}
+        if entry_ids:
+            for eid in entry_ids:
+                if eid not in found_ids:
+                    result.append({
+                        "entry_id": eid,
+                        "sequence": "",
+                        "length": 0,
+                        "source": None,
+                        "source_organism": None,
+                        "molecular_weight": None,
+                        "charge": None,
+                        "logp": None,
+                        "primary_name": None,
+                    })
+                    found_ids.add(eid)
+
+        return result
+    except Exception as exc:
+        logger.warning(f"Could not load family peptides for {family_id}: {exc}")
+        return []
+    finally:
+        _close(conn)
+
+
 def _bibliography_for(conn: sqlite3.Connection, entry_id: str) -> List[Dict[str, Any]]:
     """
     Loads the formatted citations for one peptide.
@@ -792,7 +1340,18 @@ def _bibliography_for(conn: sqlite3.Connection, entry_id: str) -> List[Dict[str,
             "WHERE pb.peptide_id = ? ORDER BY b.year DESC, b.authors ASC", (entry_id,)).fetchall()
     except sqlite3.OperationalError:
         return []
-    return [dict(r) for r in rows]
+
+    from sample.external_links import resolve_citation
+
+    result = []
+    for r in rows:
+        d = dict(r)
+        if not d.get("url"):
+            resolved = resolve_citation(d)
+            if resolved.get("url"):
+                d["url"] = resolved["url"]
+        result.append(d)
+    return result
 
 
 def _attach_activity_citations(conn: sqlite3.Connection, peptide: Dict[str, Any]) -> None:
@@ -812,22 +1371,79 @@ def _attach_activity_citations(conn: sqlite3.Connection, peptide: Dict[str, Any]
         return
     try:
         rows = conn.execute(
-            "SELECT ar.activity_id, b.apa, b.url, b.pmid, b.doi "
+            "SELECT ar.activity_id, b.id, b.apa, b.url, b.pmid, b.doi, b.title, b.journal, b.volume "
             "FROM activity_references ar JOIN bibliography b ON b.id = ar.reference_id "
             "WHERE ar.activity_id IN (SELECT id FROM activities WHERE entry_id = ?)",
             (peptide.get("entry_id"),)).fetchall()
     except sqlite3.OperationalError:
         rows = []
 
+    from sample.external_links import (
+        normalize_cross_references,
+        resolve_citation,
+        resolve_sample_extraction_url,
+    )
+
     by_activity: Dict[Any, List[Dict[str, Any]]] = {}
     for row in rows:
-        by_activity.setdefault(row["activity_id"], []).append(
-            {k: row[k] for k in ("apa", "url", "pmid", "doi")})
+        row_dict = dict(row)
+        resolved = resolve_citation(row_dict)
+        citation = {
+            "id": row_dict.get("id"),
+            "apa": row_dict.get("apa"),
+            "title": row_dict.get("title"),
+            "journal": row_dict.get("journal"),
+            "url": resolved["url"],
+            "label": resolved["label"],
+            "kind": resolved["kind"],
+            "doi": resolved["doi"],
+            "pmid": resolved["pmid"],
+            "doi_url": resolved["doi_url"],
+            "pmid_url": resolved["pmid_url"],
+            "patent_url": resolved["patent_url"],
+            "patent_id": resolved["patent_id"],
+        }
+        by_activity.setdefault(row_dict["activity_id"], []).append(citation)
+
+    # Index peptide papers by source_type (e.g. 'camp', 'dbaasp', 'dramp', 'adp')
+    papers_by_source: Dict[str, Dict[str, Any]] = {}
+    for p in peptide.get("papers") or []:
+        st = str(p.get("source_type") or "").strip().lower()
+        if st and st not in papers_by_source:
+            papers_by_source[st] = p
+
+    cross_refs = normalize_cross_references(peptide.get("cross_references"))
 
     for activity in activities:
         activity["references"] = by_activity.get(activity.get("id"), [])
         activity["origin"] = _activity_origin(activity)
-        activity["origin_url"] = _origin_url(activity["origin"], activity.get("source_accession"))
+        origin = activity["origin"]
+        origin_key = origin.lower() if origin else ""
+
+        # If source_accession is missing on the activity, resolve from peptide papers or cross_references
+        accession = activity.get("source_accession")
+        origin_url = None
+
+        if not accession and origin_key:
+            if origin_key in papers_by_source:
+                accession = papers_by_source[origin_key].get("source_id")
+                origin_url = papers_by_source[origin_key].get("url")
+            elif origin_key in cross_refs and cross_refs[origin_key]:
+                accession = cross_refs[origin_key][0]
+
+        if accession:
+            activity["source_accession"] = accession
+
+        if not origin_url and origin:
+            origin_url = _origin_url(origin, activity.get("source_accession"))
+
+        if origin == "SAMPLE extraction" and (not origin_url or origin_url == "None"):
+            origin_url = resolve_sample_extraction_url(peptide)
+
+        activity["origin_url"] = origin_url
+
+    from sample.external_links import enrich_extracted_activities
+    enrich_extracted_activities(peptide)
 
 
 #: Maps the marker `serialize` writes into `mechanism_of_action` to the database it came from.
@@ -916,6 +1532,7 @@ def list_activities(target: str = "", activity_group: str = "", metric: str = ""
     if metric:
         where += " AND lower(a.activity_type) = ?"
         params.append(metric.lower())
+    where += _placeholder_metric_clause()
 
     joins = "FROM activities a JOIN peptides p ON p.entry_id = a.entry_id"
     conn = get_connection(db_path)

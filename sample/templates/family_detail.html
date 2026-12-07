@@ -1,0 +1,661 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+    /* Sequence Logo Styles */
+    .sequence-logo-svg {
+        display: inline-block;
+        vertical-align: middle;
+    }
+    .col-hover-rect:hover {
+        fill: rgba(14, 165, 233, 0.18) !important;
+        cursor: pointer;
+    }
+    .aa-hydrophobic { fill: #1e293b; }
+    .aa-acidic { fill: #ef4444; }
+    .aa-basic { fill: #3b82f6; }
+    .aa-polar { fill: #10b981; }
+    .aa-other { fill: #a855f7; }
+
+    [data-bs-theme="dark"] .aa-hydrophobic { fill: #facc15; }
+    [data-bs-theme="dark"] .aa-acidic { fill: #f87171; }
+    [data-bs-theme="dark"] .aa-basic { fill: #60a5fa; }
+    [data-bs-theme="dark"] .aa-polar { fill: #34d399; }
+    [data-bs-theme="dark"] .aa-other { fill: #c084fc; }
+
+    /* MSA styles */
+    .msa-viewer {
+        font-family: 'SFMono-Regular', Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+        font-size: 0.85rem;
+        line-height: 1.6;
+    }
+    .msa-row {
+        display: flex;
+        align-items: center;
+        padding: 2px 6px;
+        border-radius: 4px;
+        white-space: nowrap;
+    }
+    .msa-row:hover {
+        background-color: rgba(14, 165, 233, 0.09);
+    }
+    .msa-header-row {
+        font-weight: bold;
+        border-bottom: 2px solid var(--border-card);
+        padding-bottom: 4px;
+        margin-bottom: 6px;
+    }
+    .msa-id-col {
+        width: 185px;
+        min-width: 185px;
+        flex-shrink: 0;
+    }
+    .msa-seq-col {
+        letter-spacing: 0.1em;
+        font-family: inherit;
+        flex-grow: 1;
+        overflow-x: visible;
+    }
+    .msa-len-col {
+        width: 75px;
+        min-width: 75px;
+        text-align: right;
+        flex-shrink: 0;
+    }
+
+    /* Residue color coding */
+    .res-A, .res-V, .res-L, .res-I, .res-P, .res-W, .res-F, .res-M {
+        color: #eab308;
+    }
+    [data-bs-theme="light"] .res-A, [data-bs-theme="light"] .res-V, [data-bs-theme="light"] .res-L,
+    [data-bs-theme="light"] .res-I, [data-bs-theme="light"] .res-P, [data-bs-theme="light"] .res-W,
+    [data-bs-theme="light"] .res-F, [data-bs-theme="light"] .res-M {
+        color: #b45309;
+    }
+    .res-D, .res-E {
+        color: #ef4444;
+    }
+    .res-K, .res-R, .res-H {
+        color: #3b82f6;
+    }
+    .res-G, .res-S, .res-T, .res-Y, .res-C, .res-N, .res-Q {
+        color: #10b981;
+    }
+    .res-gap {
+        color: #64748b;
+        opacity: 0.4;
+    }
+</style>
+
+<!-- Breadcrumb -->
+<nav aria-label="breadcrumb" class="mb-3">
+    <ol class="breadcrumb small">
+        <li class="breadcrumb-item"><a href="/" class="text-decoration-none">Dashboard</a></li>
+        <li class="breadcrumb-item"><a href="/search?family={{ family_id }}" class="text-decoration-none">Family {{ family_id }}</a></li>
+        <li class="breadcrumb-item active" aria-current="page">Overview</li>
+    </ol>
+</nav>
+
+<!-- Family Hero Card -->
+<div class="card p-4 mb-4">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+        <div>
+            <h1 class="display-6 fw-bold mb-2">
+                <span class="text-gradient">Family {{ family_id }}</span>
+            </h1>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <span class="badge bg-secondary">Grouped by near-identity in this project</span>
+                <span class="badge bg-info-subtle text-info-emphasis border">{{ "{:,}".format(total_members or 0) }} peptide member{{ '' if total_members == 1 else 's' }}</span>
+                {% if logo_data and logo_data.aln_length %}
+                <span class="badge bg-success-subtle text-success-emphasis border">{{ logo_data.aln_length }} aligned positions</span>
+                <span class="badge bg-warning-subtle text-warning-emphasis border">Mean conservation: {{ logo_data.mean_conservation }} bits</span>
+                {% endif %}
+            </div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            {% if has_hmm %}
+            <a href="/families/{{ family_id }}/hmm" class="btn btn-primary px-3 shadow-sm d-inline-flex align-items-center gap-2" download>
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
+                    <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/>
+                    <path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z"/>
+                </svg>
+                <span>Download HMM File</span>
+            </a>
+            {% endif %}
+            {% if has_aln %}
+            <a href="/families/{{ family_id }}/aln" class="btn btn-outline-secondary px-3 d-inline-flex align-items-center gap-2" download>
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
+                    <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/>
+                    <path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z"/>
+                </svg>
+                <span>Download Alignment</span>
+            </a>
+            {% endif %}
+            <a href="/search?family={{ family_id }}" class="btn btn-outline-info px-3">
+                Browse Members &rarr;
+            </a>
+        </div>
+    </div>
+</div>
+
+<!-- Sequence Logo Card -->
+<div class="card p-4 mb-4">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <div>
+            <h2 class="h5 fw-bold mb-1">Sequence Logo</h2>
+            <p class="text-muted small mb-0">
+                Information content per column in bits (theoretical maximum 4.32 bits for protein sequences).
+                Letter height is proportional to residue conservation and frequency.
+            </p>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <button class="btn btn-sm btn-outline-secondary" id="btnDownloadSvg" title="Download Sequence Logo as SVG">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" class="me-1" viewBox="0 0 16 16">
+                    <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/>
+                    <path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z"/>
+                </svg>
+                Download SVG
+            </button>
+        </div>
+    </div>
+
+    <!-- Amino Acid Legend -->
+    <div class="d-flex flex-wrap align-items-center gap-3 small mb-3 p-2 bg-body-tertiary rounded border border-secondary-subtle">
+        <span class="text-muted fw-bold">Legend:</span>
+        <span class="d-inline-flex align-items-center gap-1">
+            <span class="badge rounded-circle p-1" style="background-color: #eab308; width: 10px; height: 10px;"></span>
+            <span>Hydrophobic (A, V, L, I, P, W, F, M)</span>
+        </span>
+        <span class="d-inline-flex align-items-center gap-1">
+            <span class="badge rounded-circle p-1" style="background-color: #ef4444; width: 10px; height: 10px;"></span>
+            <span>Acidic (D, E)</span>
+        </span>
+        <span class="d-inline-flex align-items-center gap-1">
+            <span class="badge rounded-circle p-1" style="background-color: #3b82f6; width: 10px; height: 10px;"></span>
+            <span>Basic (K, R, H)</span>
+        </span>
+        <span class="d-inline-flex align-items-center gap-1">
+            <span class="badge rounded-circle p-1" style="background-color: #10b981; width: 10px; height: 10px;"></span>
+            <span>Polar (G, S, T, Y, C, N, Q)</span>
+        </span>
+    </div>
+
+    <!-- Scrollable Logo Container -->
+    <div class="table-responsive p-3 bg-body-tertiary rounded border border-secondary-subtle text-center" style="overflow-x: auto; min-height: 200px;" id="logoContainer">
+        {{ logo_svg | safe }}
+    </div>
+    <div class="text-muted small mt-2">
+        <span>&bull; Scroll horizontally to view all positions. Hover over any position column to view residue frequencies.</span>
+    </div>
+</div>
+
+<!-- Multiple Sequence Alignment (MSA) Card -->
+<div class="card p-4 mb-4">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+        <div>
+            <h2 class="h5 fw-bold mb-1">Multiple Sequence Alignment (MSA)</h2>
+            <p class="text-muted small mb-0">
+                Aligned sequences for members of {{ family_id }}.
+            </p>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <input type="text" id="msaSearchInput" class="form-control form-control-sm" placeholder="Filter by peptide ID..." style="width: 220px;">
+            <span id="msaCountBadge" class="badge bg-secondary-subtle text-secondary-emphasis border">
+                Showing {{ displayed_sequences|length }} of {{ total_sequences }}
+            </span>
+            {% if total_sequences > displayed_sequences|length %}
+            <button class="btn btn-sm btn-outline-primary" id="btnToggleAllSequences">
+                Show All ({{ total_sequences }})
+            </button>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Navigation Tabs between Visual & Plain Alignment -->
+    <ul class="nav nav-pills nav-fill mb-3 bg-body-tertiary p-1 rounded" id="msaTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active btn-sm" id="visual-tab" data-bs-toggle="tab" data-bs-target="#visual-msa" type="button" role="tab">Visual Alignment</button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link btn-sm" id="fasta-tab" data-bs-toggle="tab" data-bs-target="#fasta-msa" type="button" role="tab">Plain Text / FASTA</button>
+        </li>
+    </ul>
+
+    <div class="tab-content" id="msaTabContent">
+        <!-- Visual Alignment Tab -->
+        <div class="tab-pane fade show active" id="visual-msa" role="tabpanel">
+            <div class="table-responsive p-3 bg-body-tertiary rounded border border-secondary-subtle msa-viewer" style="max-height: 520px; overflow-y: auto;" id="msaViewerContainer">
+                <!-- Ruler / Header Row -->
+                <div class="msa-row msa-header-row text-muted small">
+                    <div class="msa-id-col">Position</div>
+                    <div class="msa-seq-col">
+                        <span>{{ ruler_line }}</span>
+                    </div>
+                    <div class="msa-len-col">Length</div>
+                </div>
+
+                <!-- Consensus Row -->
+                {% if logo_data.consensus %}
+                <div class="msa-row msa-header-row text-info">
+                    <div class="msa-id-col">Consensus</div>
+                    <div class="msa-seq-col font-monospace fw-bold">
+                        {% for ch in logo_data.consensus %}
+                        <span class="{% if ch != '-' %}res-{{ ch|upper }}{% else %}res-gap{% endif %}">{{ ch }}</span>
+                        {% endfor %}
+                    </div>
+                    <div class="msa-len-col text-muted small">{{ logo_data.aln_length }} pos</div>
+                </div>
+                {% endif %}
+
+                <!-- Sequences List -->
+                <div id="msaRowsContainer">
+                    {% for item in displayed_sequences %}
+                    <div class="msa-row msa-seq-row" data-id="{{ item.entry_id }}">
+                        <div class="msa-id-col">
+                            <a href="/search/peptide/{{ item.entry_id }}" class="text-decoration-none font-monospace fw-bold">{{ item.entry_id }}</a>
+                        </div>
+                        <div class="msa-seq-col">
+                            {% for ch in item.aligned_seq %}
+                            <span class="{% if ch != '-' %}res-{{ ch }}{% else %}res-gap{% endif %}">{{ ch }}</span>
+                            {% endfor %}
+                        </div>
+                        <div class="msa-len-col text-muted small">{{ item.length }} aa</div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+
+        <!-- Plain Text / FASTA Tab -->
+        <div class="tab-pane fade" id="fasta-msa" role="tabpanel">
+            <div class="position-relative">
+                <button class="btn btn-sm btn-outline-secondary position-absolute top-0 end-0 m-2" id="btnCopyFasta" title="Copy to clipboard">
+                    Copy Alignment
+                </button>
+                <pre class="p-3 mb-0 rounded" id="rawFastaText" style="max-height: 480px; overflow-y: auto; font-size: 0.82rem;">{{ raw_fasta }}</pre>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Family Peptides Data Card -->
+<div class="card p-4 mb-4" id="peptidesDataCard">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+        <div>
+            <h2 class="h5 fw-bold mb-1">Family Peptides Data</h2>
+            <p class="text-muted small mb-0">
+                All {{ "{:,}".format(peptides|length) }} peptides catalogued in <strong>{{ family_id }}</strong>, including physicochemical descriptors, taxonomy, and provenance.
+            </p>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <input type="text" id="peptideTableFilter" class="form-control form-control-sm" placeholder="Search peptides (ID, name, organism, seq)..." style="width: 260px;">
+            <a href="/families/{{ family_id }}/peptides.csv" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" download>
+                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" fill="currentColor" viewBox="0 0 16 16"><path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/><path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z"/></svg>
+                Download CSV
+            </a>
+            <a href="/families/{{ family_id }}/peptides.json" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" download>
+                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" fill="currentColor" viewBox="0 0 16 16"><path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/><path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z"/></svg>
+                Download JSON
+            </a>
+        </div>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0" id="peptidesTable">
+            <thead>
+                <tr class="small text-muted">
+                    <th style="cursor: pointer;" onclick="handleSort('entry_id')">Entry ID <span id="sort-entry_id">↕</span></th>
+                    <th style="cursor: pointer;" onclick="handleSort('primary_name')">Name <span id="sort-primary_name">↕</span></th>
+                    <th>Sequence</th>
+                    <th class="text-center" style="cursor: pointer;" onclick="handleSort('length')">Len <span id="sort-length">↕</span></th>
+                    <th style="cursor: pointer;" onclick="handleSort('source_organism')">Organism <span id="sort-source_organism">↕</span></th>
+                    <th class="text-end" style="cursor: pointer;" onclick="handleSort('molecular_weight')">MW (Da) <span id="sort-molecular_weight">↕</span></th>
+                    <th class="text-end" style="cursor: pointer;" onclick="handleSort('charge')">Charge <span id="sort-charge">↕</span></th>
+                    <th class="text-end" style="cursor: pointer;" onclick="handleSort('logp')">LogP <span id="sort-logp">↕</span></th>
+                    <th>Source</th>
+                    <th class="text-end">Action</th>
+                </tr>
+            </thead>
+            <tbody id="peptidesTableBody">
+                {% for p in peptides[:25] %}
+                <tr>
+                    <td><a href="/search/peptide/{{ p.entry_id }}" class="font-monospace fw-bold text-decoration-none">{{ p.entry_id }}</a></td>
+                    <td>{{ p.primary_name or '<span class="text-muted">-</span>'|safe }}</td>
+                    <td class="font-monospace small text-break" style="max-width: 280px;">{{ p.sequence }}</td>
+                    <td class="text-center text-muted small">{{ p.length }}</td>
+                    <td class="small">{{ p.source_organism or '<span class="text-muted">-</span>'|safe }}</td>
+                    <td class="text-end font-monospace small">{% if p.molecular_weight is number %}{{ "%.1f"|format(p.molecular_weight) }}{% else %}<span class="text-muted">-</span>{% endif %}</td>
+                    <td class="text-end font-monospace small">{% if p.charge is number %}{{ "%+.2f"|format(p.charge) }}{% else %}<span class="text-muted">-</span>{% endif %}</td>
+                    <td class="text-end font-monospace small">{% if p.logp is number %}{{ "%.2f"|format(p.logp) }}{% else %}<span class="text-muted">-</span>{% endif %}</td>
+                    <td>{% if p.source %}<span class="badge bg-secondary">{{ p.source }}</span>{% else %}<span class="text-muted small">-</span>{% endif %}</td>
+                    <td class="text-end">
+                        <a href="/search/peptide/{{ p.entry_id }}" class="btn btn-sm btn-outline-primary px-2 py-0">View</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Pagination Controls -->
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3 pt-3 border-top border-secondary-subtle">
+        <div class="small text-muted" id="peptidesPaginationInfo">
+            Showing 1 to {{ [25, peptides|length]|min }} of {{ peptides|length }} peptides
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <label class="small text-muted me-1">Per page:</label>
+            <select class="form-select form-select-sm" id="peptidesPerPage" style="width: 80px;">
+                <option value="25" selected>25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+                <option value="all">All</option>
+            </select>
+            <nav aria-label="Peptide table pagination">
+                <ul class="pagination pagination-sm mb-0" id="peptidesPaginationNav"></ul>
+            </nav>
+        </div>
+    </div>
+</div>
+
+<!-- Embedded Peptides JSON Data -->
+<script id="peptidesDataJson" type="application/json">
+{{ peptides_json | safe }}
+</script>
+
+<!-- HMM Profile Download Card -->
+<div class="card p-4 border-primary">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+        <div>
+            <h3 class="h5 fw-bold mb-1">Profile Hidden Markov Model (HMM)</h3>
+            <p class="text-muted small mb-0">
+                The profile HMM for <strong>{{ family_id }}</strong> was constructed with HMMER's <code>hmmbuild</code>
+                from this cluster's multiple sequence alignment. Download the file to perform sequence classification with <code>hmmsearch</code> or <code>hmmscan</code>.
+            </p>
+        </div>
+        <div>
+            <a href="/families/{{ family_id }}/hmm" class="btn btn-primary px-4 py-2 shadow d-inline-flex align-items-center gap-2" download>
+                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 16 16">
+                    <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/>
+                    <path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z"/>
+                </svg>
+                <span class="fw-semibold">Download {{ family_id }}.hmm</span>
+            </a>
+        </div>
+    </div>
+</div>
+
+<!-- Interactive Client-side Script -->
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+    // 1. Download SVG Button
+    const btnDownloadSvg = document.getElementById("btnDownloadSvg");
+    if (btnDownloadSvg) {
+        btnDownloadSvg.addEventListener("click", function() {
+            const svgElement = document.querySelector(".sequence-logo-svg");
+            if (!svgElement) return;
+            const svgData = new XMLSerializer().serializeToString(svgElement);
+            const blob = new Blob([svgData], { type: "image/svg+xml;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "{{ family_id }}_logo.svg";
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        });
+    }
+
+    // 2. Filter sequences in visual MSA
+    const searchInput = document.getElementById("msaSearchInput");
+    const rows = document.querySelectorAll(".msa-seq-row");
+    const countBadge = document.getElementById("msaCountBadge");
+
+    if (searchInput) {
+        searchInput.addEventListener("input", function() {
+            const query = searchInput.value.trim().toLowerCase();
+            let visible = 0;
+            rows.forEach(function(r) {
+                const id = (r.getAttribute("data-id") || "").toLowerCase();
+                if (!query || id.includes(query)) {
+                    r.style.display = "";
+                    visible++;
+                } else {
+                    r.style.display = "none";
+                }
+            });
+            if (countBadge) {
+                countBadge.textContent = "Showing " + visible + " sequences";
+            }
+        });
+    }
+
+    // 3. Copy FASTA to Clipboard
+    const btnCopyFasta = document.getElementById("btnCopyFasta");
+    const rawFastaText = document.getElementById("rawFastaText");
+    if (btnCopyFasta && rawFastaText) {
+        btnCopyFasta.addEventListener("click", function() {
+            const textToCopy = rawFastaText.textContent;
+            function showSuccess() {
+                const orig = btnCopyFasta.textContent;
+                btnCopyFasta.textContent = "Copied!";
+                btnCopyFasta.classList.replace("btn-outline-secondary", "btn-success");
+                setTimeout(function() {
+                    btnCopyFasta.textContent = orig;
+                    btnCopyFasta.classList.replace("btn-success", "btn-outline-secondary");
+                }, 2000);
+            }
+
+            function fallbackCopy() {
+                try {
+                    const ta = document.createElement("textarea");
+                    ta.value = textToCopy;
+                    ta.style.position = "fixed";
+                    ta.style.left = "-9999px";
+                    ta.style.top = "-9999px";
+                    ta.style.opacity = "0";
+                    ta.setAttribute("readonly", "");
+                    document.body.appendChild(ta);
+                    ta.focus();
+                    ta.select();
+                    ta.setSelectionRange(0, 99999);
+                    const ok = document.execCommand("copy");
+                    document.body.removeChild(ta);
+                    if (ok) showSuccess();
+                    else window.prompt("Copy alignment with Ctrl+C / Cmd+C:", textToCopy);
+                } catch (e) {
+                    window.prompt("Copy alignment with Ctrl+C / Cmd+C:", textToCopy);
+                }
+            }
+
+            if (navigator.clipboard && window.isSecureContext && typeof navigator.clipboard.writeText === "function") {
+                navigator.clipboard.writeText(textToCopy).then(showSuccess).catch(fallbackCopy);
+            } else {
+                fallbackCopy();
+            }
+        });
+    }
+
+    // 4. Toggle All Sequences if initial view is capped
+    const btnToggleAll = document.getElementById("btnToggleAllSequences");
+    if (btnToggleAll) {
+        btnToggleAll.addEventListener("click", function() {
+            window.location.search = (window.location.search ? window.location.search + "&all=1" : "?all=1");
+        });
+    }
+
+    // 5. Interactive Peptides Data Table (Sorting, Filtering, Pagination)
+    let allPeptides = [];
+    const jsonEl = document.getElementById("peptidesDataJson");
+    if (jsonEl) {
+        try {
+            allPeptides = JSON.parse(jsonEl.textContent);
+        } catch (e) {
+            console.error("Could not parse peptides JSON", e);
+        }
+    }
+
+    let filteredPeptides = [...allPeptides];
+    let currentPage = 1;
+    let pageSize = 25;
+    let sortColumn = "entry_id";
+    let sortAsc = true;
+
+    const tableBody = document.getElementById("peptidesTableBody");
+    const paginationNav = document.getElementById("peptidesPaginationNav");
+    const paginationInfo = document.getElementById("peptidesPaginationInfo");
+    const filterInput = document.getElementById("peptideTableFilter");
+    const perPageSelect = document.getElementById("peptidesPerPage");
+
+    function renderPeptidesTable() {
+        if (!tableBody) return;
+        const total = filteredPeptides.length;
+        const actualPageSize = pageSize === "all" ? total : parseInt(pageSize, 10);
+        const maxPages = Math.max(1, Math.ceil(total / (actualPageSize || 1)));
+        if (currentPage > maxPages) currentPage = maxPages;
+        if (currentPage < 1) currentPage = 1;
+
+        const startIdx = pageSize === "all" ? 0 : (currentPage - 1) * actualPageSize;
+        const endIdx = pageSize === "all" ? total : Math.min(startIdx + actualPageSize, total);
+        const pageItems = filteredPeptides.slice(startIdx, endIdx);
+
+        let html = "";
+        if (pageItems.length === 0) {
+            html = '<tr><td colspan="10" class="text-center py-4 text-muted">No matching peptides found.</td></tr>';
+        } else {
+            pageItems.forEach(p => {
+                const mw = (typeof p.molecular_weight === 'number' && !isNaN(p.molecular_weight)) ? p.molecular_weight.toFixed(1) : '<span class="text-muted">-</span>';
+                const charge = (typeof p.charge === 'number' && !isNaN(p.charge)) ? ((p.charge > 0 ? "+" : "") + p.charge.toFixed(2)) : '<span class="text-muted">-</span>';
+                const logp = (typeof p.logp === 'number' && !isNaN(p.logp)) ? p.logp.toFixed(2) : '<span class="text-muted">-</span>';
+                const name = p.primary_name ? p.primary_name : '<span class="text-muted">-</span>';
+                const organism = p.source_organism ? p.source_organism : '<span class="text-muted">-</span>';
+                const src = p.source ? `<span class="badge bg-secondary">${p.source}</span>` : '<span class="text-muted small">-</span>';
+
+                html += `
+                <tr>
+                    <td><a href="/search/peptide/${p.entry_id}" class="font-monospace fw-bold text-decoration-none">${p.entry_id}</a></td>
+                    <td>${name}</td>
+                    <td class="font-monospace small text-break" style="max-width: 280px;">${p.sequence}</td>
+                    <td class="text-center text-muted small">${p.length}</td>
+                    <td class="small">${organism}</td>
+                    <td class="text-end font-monospace small">${mw}</td>
+                    <td class="text-end font-monospace small">${charge}</td>
+                    <td class="text-end font-monospace small">${logp}</td>
+                    <td>${src}</td>
+                    <td class="text-end">
+                        <a href="/search/peptide/${p.entry_id}" class="btn btn-sm btn-outline-primary px-2 py-0">View</a>
+                    </td>
+                </tr>`;
+            });
+        }
+        tableBody.innerHTML = html;
+
+        // Update info & pagination
+        if (paginationInfo) {
+            if (total === 0) {
+                paginationInfo.textContent = "Showing 0 peptides";
+            } else {
+                paginationInfo.textContent = `Showing ${startIdx + 1} to ${endIdx} of ${total} peptides`;
+            }
+        }
+
+        if (paginationNav) {
+            if (pageSize === "all" || maxPages <= 1) {
+                paginationNav.innerHTML = "";
+            } else {
+                let navHtml = `
+                    <li class="page-item ${currentPage === 1 ? 'disabled' : ''}">
+                        <button class="page-link" onclick="goToPeptidePage(${currentPage - 1})">Prev</button>
+                    </li>
+                `;
+                const startP = Math.max(1, currentPage - 2);
+                const endP = Math.min(maxPages, currentPage + 2);
+                if (startP > 1) {
+                    navHtml += `<li class="page-item"><button class="page-link" onclick="goToPeptidePage(1)">1</button></li>`;
+                    if (startP > 2) navHtml += `<li class="page-item disabled"><span class="page-link">&hellip;</span></li>`;
+                }
+                for (let p = startP; p <= endP; p++) {
+                    navHtml += `
+                        <li class="page-item ${p === currentPage ? 'active' : ''}">
+                            <button class="page-link" onclick="goToPeptidePage(${p})">${p}</button>
+                        </li>
+                    `;
+                }
+                if (endP < maxPages) {
+                    if (endP < maxPages - 1) navHtml += `<li class="page-item disabled"><span class="page-link">&hellip;</span></li>`;
+                    navHtml += `<li class="page-item"><button class="page-link" onclick="goToPeptidePage(${maxPages})">${maxPages}</button></li>`;
+                }
+                navHtml += `
+                    <li class="page-item ${currentPage === maxPages ? 'disabled' : ''}">
+                        <button class="page-link" onclick="goToPeptidePage(${currentPage + 1})">Next</button>
+                    </li>
+                `;
+                paginationNav.innerHTML = navHtml;
+            }
+        }
+    }
+
+    window.goToPeptidePage = function(page) {
+        currentPage = page;
+        renderPeptidesTable();
+    };
+
+    window.handleSort = function(col) {
+        if (sortColumn === col) {
+            sortAsc = !sortAsc;
+        } else {
+            sortColumn = col;
+            sortAsc = true;
+        }
+        ["entry_id", "primary_name", "length", "source_organism", "molecular_weight", "charge", "logp"].forEach(c => {
+            const el = document.getElementById("sort-" + c);
+            if (el) el.textContent = (c === sortColumn) ? (sortAsc ? "▲" : "▼") : "↕";
+        });
+        filteredPeptides.sort((a, b) => {
+            let valA = a[sortColumn];
+            let valB = b[sortColumn];
+            if (valA === null || valA === undefined) valA = sortAsc ? Infinity : -Infinity;
+            if (valB === null || valB === undefined) valB = sortAsc ? Infinity : -Infinity;
+            if (typeof valA === "string") valA = valA.toLowerCase();
+            if (typeof valB === "string") valB = valB.toLowerCase();
+            if (valA < valB) return sortAsc ? -1 : 1;
+            if (valA > valB) return sortAsc ? 1 : -1;
+            return 0;
+        });
+        currentPage = 1;
+        renderPeptidesTable();
+    };
+
+    if (filterInput) {
+        filterInput.addEventListener("input", function() {
+            const query = filterInput.value.trim().toLowerCase();
+            if (!query) {
+                filteredPeptides = [...allPeptides];
+            } else {
+                filteredPeptides = allPeptides.filter(p => {
+                    const id = (p.entry_id || "").toLowerCase();
+                    const name = (p.primary_name || "").toLowerCase();
+                    const org = (p.source_organism || "").toLowerCase();
+                    const seq = (p.sequence || "").toLowerCase();
+                    return id.includes(query) || name.includes(query) || org.includes(query) || seq.includes(query);
+                });
+            }
+            currentPage = 1;
+            renderPeptidesTable();
+        });
+    }
+
+    if (perPageSelect) {
+        perPageSelect.addEventListener("change", function() {
+            pageSize = perPageSelect.value;
+            currentPage = 1;
+            renderPeptidesTable();
+        });
+    }
+
+    // Initial render
+    if (allPeptides.length > 0) {
+        renderPeptidesTable();
+    }
+});
+</script>
+{% endblock %}

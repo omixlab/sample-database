@@ -1,0 +1,24 @@
+{% extends "curation_base.html" %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-5 col-lg-4">
+        <div class="card p-4 mt-5 shadow-sm">
+            <h1 class="h4 fw-bold mb-1">Curation sign-in</h1>
+            <p class="small text-muted">Uses the same accounts as the platform's admin area.</p>
+            {% if error %}<div class="alert alert-danger py-2 small">{{ error }}</div>{% endif %}
+            <form method="post" action="/login">
+                <div class="mb-3">
+                    <label class="form-label small">Username</label>
+                    <input class="form-control" name="username" autocomplete="username" autofocus required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small">Password</label>
+                    <input class="form-control" name="password" type="password"
+                           autocomplete="current-password" required>
+                </div>
+                <button class="btn btn-gradient w-100" type="submit">Sign in</button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

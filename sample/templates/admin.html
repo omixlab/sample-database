@@ -1,5 +1,86 @@
 {% extends "base.html" %}
 {% block content %}
+<div class="row g-4 mb-4">
+    <div class="col-md-6 col-xl-3">
+        <div class="card p-4 h-100">
+            <div class="d-flex flex-column justify-content-between gap-3 h-100">
+                <div>
+                    <h2 class="h5 fw-bold mb-1">Curation</h2>
+                    <p class="small text-muted mb-0">
+                        Review what sAMPle extracted from literature and patents against the source
+                        documents.
+                    </p>
+                </div>
+                <div><a class="btn btn-gradient btn-sm" href="/admin/curation">Open review queue</a></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6 col-xl-3">
+        <div class="card p-4 h-100">
+            <div class="d-flex flex-column justify-content-between gap-3 h-100">
+                <div>
+                    <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
+                        <h2 class="h5 fw-bold mb-0">Contributor Accounts</h2>
+                        {% set users_pending_n = user_counts.pending if user_counts else 0 %}
+                        <span class="badge {{ 'bg-primary' if users_pending_n > 0 else 'bg-success' }}">
+                            {{ users_pending_n }} pending
+                        </span>
+                    </div>
+                    <p class="small text-muted mb-0">
+                        Approve or decline contributor registrations required for submitting
+                        peptides, activities, and research PDFs.
+                    </p>
+                </div>
+                <div><a class="btn btn-gradient btn-sm" href="/admin/users">Review accounts</a></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6 col-xl-3">
+        <div class="card p-4 h-100">
+            <div class="d-flex flex-column justify-content-between gap-3 h-100">
+                <div>
+                    <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
+                        <h2 class="h5 fw-bold mb-0">User-Reported Issues</h2>
+                        {% set open_n = issue_counts.open if issue_counts else 0 %}
+                        <span class="badge {{ 'bg-warning text-dark' if open_n > 0 else 'bg-success' }}">
+                            {{ open_n }} open
+                        </span>
+                    </div>
+                    <p class="small text-muted mb-0">
+                        Review visitor comments, update suggestions, and removal requests on records,
+                        metadata, or activities.
+                    </p>
+                </div>
+                <div><a class="btn btn-gradient btn-sm" href="/admin/issues">Open issue queue</a></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6 col-xl-3">
+        <div class="card p-4 h-100">
+            <div class="d-flex flex-column justify-content-between gap-3 h-100">
+                <div>
+                    <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
+                        <h2 class="h5 fw-bold mb-0">Community Submissions</h2>
+                        {% set pending_n = submission_counts.pending if submission_counts else 0 %}
+                        {% set pdf_pending_n = pdf_job_counts.pending if pdf_job_counts else 0 %}
+                        <span class="badge {{ 'bg-primary' if (pending_n + pdf_pending_n) > 0 else 'bg-success' }}">
+                            {{ pending_n }} forms &middot; {{ pdf_pending_n }} PDFs
+                        </span>
+                    </div>
+                    <p class="small text-muted mb-0">
+                        Verify references and approve community-submitted peptides, activities, or
+                        uploaded PDF extraction jobs.
+                    </p>
+                </div>
+                <div class="d-flex gap-2 flex-wrap">
+                    <a class="btn btn-gradient btn-sm" href="/admin/submissions">Form submissions</a>
+                    <a class="btn btn-outline-primary btn-sm" href="/admin/pdf-jobs">PDF jobs</a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="card p-4 mb-4">
     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
         <div>
@@ -12,6 +93,16 @@
     </div>
 </div>
 
+{% if otp_result %}
+<div class="alert alert-warning border-warning shadow-sm mb-4" role="alert">
+    <h2 class="h6 fw-bold mb-1">One-Time Password Issued for <code>{{ otp_result.username }}</code></h2>
+    <p class="small mb-2">
+        Share this temporary password securely. It will not be shown again, and the account must
+        change it immediately upon next sign-in.
+    </p>
+    <code class="fs-5 px-3 py-1 rounded bg-dark text-white user-select-all">{{ otp_result.otp }}</code>
+</div>
+{% endif %}
 {% if message %}<div class="alert alert-success" role="status">{{ message }}</div>{% endif %}
 {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
 
@@ -58,13 +149,26 @@
                     <tbody>
                         {% for a in admins %}
                         <tr>
-                            <td><code>{{ a.username }}</code>{% if a.username == username %}
-                                <span class="badge bg-secondary ms-1">you</span>{% endif %}</td>
-                            <td>{% if a.is_active %}<span class="badge bg-success">active</span>
-                                {% else %}<span class="badge bg-warning text-dark">suspended</span>{% endif %}</td>
+                            <td>
+                                <code>{{ a.username }}</code>
+                                {% if a.username == username %}<span class="badge bg-secondary ms-1">you</span>{% endif %}
+                                {% if a.full_name or a.email %}
+                                <div class="small text-muted">{{ a.full_name or '' }}{% if a.full_name and a.email %} &middot; {% endif %}{{ a.email or '' }}</div>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if a.is_active %}<span class="badge bg-success">active</span>
+                                {% else %}<span class="badge bg-warning text-dark">suspended</span>{% endif %}
+                                {% if a.must_change_password %}<span class="badge bg-warning text-dark">OTP</span>{% endif %}
+                            </td>
                             <td class="small text-muted">{{ a.created_at }}</td>
                             <td class="text-end">
                                 {% if a.username != username %}
+                                <form method="post" action="/admin/admins/reset-password" class="d-inline"
+                                      onsubmit="return confirm('Reset password for {{ a.username }} with a One-Time Password?');">
+                                    <input type="hidden" name="target" value="{{ a.username }}">
+                                    <button class="btn btn-outline-warning btn-sm">Reset OTP</button>
+                                </form>
                                 <form method="post" action="/admin/admins/toggle" class="d-inline">
                                     <input type="hidden" name="target" value="{{ a.username }}">
                                     <input type="hidden" name="active" value="{{ '0' if a.is_active else '1' }}">
@@ -79,6 +183,24 @@
                                 {% else %}
                                 <span class="text-muted small">—</span>
                                 {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                        {% for u in admin_users or [] %}
+                        <tr>
+                            <td>
+                                <code>{{ u.username }}</code>
+                                {% if u.username == username %}<span class="badge bg-secondary ms-1">you</span>{% endif %}
+                                <span class="badge bg-primary-subtle text-primary-emphasis ms-1">user admin</span>
+                                <div class="small text-muted">{{ u.full_name }} &middot; {{ u.email }}</div>
+                            </td>
+                            <td>
+                                <span class="badge {{ 'bg-success' if u.status == 'approved' else 'bg-warning text-dark' }}">{{ u.status }}</span>
+                                {% if u.must_change_password %}<span class="badge bg-warning text-dark">OTP</span>{% endif %}
+                            </td>
+                            <td class="small text-muted">{{ u.created_at }}</td>
+                            <td class="text-end">
+                                <a href="/admin/users?status=all&q={{ u.username|urlencode }}" class="btn btn-outline-primary btn-sm">Manage</a>
                             </td>
                         </tr>
                         {% endfor %}
@@ -103,6 +225,95 @@
                 </div>
             </form>
         </div>
+    </div>
+</div>
+
+<div class="card p-4 mt-4">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <div>
+            <h2 class="h5 fw-bold mb-1">Registered Users &amp; Administrators</h2>
+            <p class="small text-muted mb-0">
+                Summary of all registered contributor and administrator accounts
+                ({{ (registered_users|length) if registered_users else 0 }} contributor/role accounts,
+                {{ admins|length }} built-in administrator account{{ '' if admins|length == 1 else 's' }}).
+            </p>
+        </div>
+        <a href="/admin/users?status=all" class="btn btn-outline-primary btn-sm">Manage All Users &rarr;</a>
+    </div>
+
+    {% if user_counts %}
+    <div class="d-flex flex-wrap gap-2 mb-3 small">
+        <span class="badge bg-secondary-subtle text-secondary-emphasis border">Total Users: {{ user_counts.all }}</span>
+        <span class="badge bg-success-subtle text-success-emphasis border">Approved: {{ user_counts.approved }}</span>
+        <span class="badge bg-warning-subtle text-warning-emphasis border">Pending: {{ user_counts.pending }}</span>
+        <span class="badge bg-secondary-subtle text-secondary-emphasis border">Suspended: {{ user_counts.suspended }}</span>
+        <span class="badge bg-danger-subtle text-danger-emphasis border">Declined: {{ user_counts.rejected }}</span>
+        <span class="badge bg-primary-subtle text-primary-emphasis border">Built-in Admins: {{ admins|length }}</span>
+    </div>
+    {% endif %}
+
+    <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Username</th>
+                    <th>Full Name</th>
+                    <th>Role</th>
+                    <th>Institution</th>
+                    <th>Email</th>
+                    <th>Status</th>
+                    <th>Registered</th>
+                    <th class="text-end">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for a in admins %}
+                <tr>
+                    <td>
+                        <code>{{ a.username }}</code>
+                        {% if a.username == username %}<span class="badge bg-secondary ms-1">you</span>{% endif %}
+                    </td>
+                    <td class="small">{{ a.full_name or '—' }}</td>
+                    <td><span class="badge bg-primary">Admin (Built-in)</span></td>
+                    <td class="small text-muted">—</td>
+                    <td class="small">{% if a.email %}<a href="mailto:{{ a.email }}">{{ a.email }}</a>{% else %}—{% endif %}</td>
+                    <td>
+                        {% if a.is_active %}<span class="badge bg-success">active</span>{% else %}<span class="badge bg-warning text-dark">suspended</span>{% endif %}
+                        {% if a.must_change_password %}<span class="badge bg-warning text-dark">OTP pending</span>{% endif %}
+                    </td>
+                    <td class="small text-muted text-nowrap">{{ a.created_at }}</td>
+                    <td class="text-end small text-muted">Managed above</td>
+                </tr>
+                {% endfor %}
+                {% for u in registered_users or [] %}
+                <tr>
+                    <td>
+                        <code>{{ u.username }}</code>
+                        {% if u.username == username %}<span class="badge bg-secondary ms-1">you</span>{% endif %}
+                    </td>
+                    <td class="small fw-semibold">{{ u.full_name }}</td>
+                    <td>
+                        <span class="badge {{ 'bg-primary' if u.is_admin else 'bg-secondary' }}">
+                            {{ 'Admin' if u.is_admin else 'Contributor' }}
+                        </span>
+                    </td>
+                    <td class="small">{{ u.institution }}</td>
+                    <td class="small"><a href="mailto:{{ u.email }}">{{ u.email }}</a></td>
+                    <td>
+                        <span class="badge {{ 'bg-success' if u.status == 'approved' else ('bg-danger' if u.status == 'rejected' else ('bg-warning text-dark' if u.status == 'pending' else 'bg-secondary')) }}">
+                            {{ u.status }}
+                        </span>
+                        {% if not u.email_verified %}<span class="badge bg-info text-dark">unverified email</span>{% endif %}
+                        {% if u.must_change_password %}<span class="badge bg-warning text-dark">OTP pending</span>{% endif %}
+                    </td>
+                    <td class="small text-muted text-nowrap">{{ u.created_at }}</td>
+                    <td class="text-end">
+                        <a href="/admin/users?status=all&q={{ u.username|urlencode }}" class="btn btn-outline-primary btn-sm py-0 px-2">Manage</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
     </div>
 </div>
 

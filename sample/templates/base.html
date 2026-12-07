@@ -1,16 +1,17 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="dark">
+<html lang="en" data-bs-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ title }} - sAMPle Dashboard</title>
     <script>
         // Applied here, in <head>, and deliberately not inside DOMContentLoaded: that event fires
-        // only once the entire document has been parsed, so on a large page the hardcoded dark
+        // only once the entire document has been parsed, so on a large page the hardcoded
         // default above stays on screen until parsing finishes. The extractions listing used to
         // render every record in one table and took seconds to parse, which made it look like the
-        // only page that opened in night mode -- it was simply the only page slow enough for the
-        // switch to be visible. Running before the body is parsed means no page can flash.
+        // only page that opened in the "wrong" mode for a returning visitor -- it was simply the
+        // only page slow enough for the switch to be visible. Running before the body is parsed
+        // means no page can flash.
         (function () {
             try {
                 var saved = localStorage.getItem("theme");
@@ -93,19 +94,221 @@
             -webkit-text-fill-color: transparent;
         }
         
+        .btn {
+            border-radius: 9px;
+            font-weight: 500;
+            letter-spacing: 0.01em;
+            transition: all 0.2s ease;
+        }
+
         .btn-gradient {
             background: linear-gradient(135deg, #0ea5e9, #0d9488);
             color: #fff !important;
             border: none;
-            box-shadow: 0 4px 14px rgba(14, 165, 233, 0.3);
+            box-shadow: 0 4px 14px rgba(14, 165, 233, 0.28);
             font-weight: 500;
-            transition: all 0.2s ease;
         }
         
         .btn-gradient:hover {
             transform: translateY(-1px);
-            box-shadow: 0 6px 18px rgba(14, 165, 233, 0.45);
+            box-shadow: 0 6px 18px rgba(14, 165, 233, 0.42);
             color: #fff !important;
+            filter: brightness(1.04);
+        }
+
+        /* Harmonized sAMPle button palette (sky-teal-slate) across Light & Dark themes */
+        .btn-primary {
+            --bs-btn-color: #fff;
+            --bs-btn-bg: #0284c7;
+            --bs-btn-border-color: #0284c7;
+            --bs-btn-hover-color: #fff;
+            --bs-btn-hover-bg: #0369a1;
+            --bs-btn-hover-border-color: #0369a1;
+            --bs-btn-active-bg: #075985;
+            --bs-btn-active-border-color: #075985;
+            --bs-btn-focus-shadow-rgb: 14, 165, 233;
+        }
+        [data-bs-theme="dark"] .btn-primary {
+            --bs-btn-bg: #0ea5e9;
+            --bs-btn-border-color: #0ea5e9;
+            --bs-btn-hover-bg: #0284c7;
+            --bs-btn-hover-border-color: #0284c7;
+        }
+        .btn-outline-primary {
+            --bs-btn-color: #0284c7;
+            --bs-btn-border-color: rgba(2, 132, 199, 0.55);
+            --bs-btn-hover-color: #fff;
+            --bs-btn-hover-bg: #0284c7;
+            --bs-btn-hover-border-color: #0284c7;
+            --bs-btn-active-color: #fff;
+            --bs-btn-active-bg: #0369a1;
+            --bs-btn-active-border-color: #0369a1;
+        }
+        [data-bs-theme="dark"] .btn-outline-primary {
+            --bs-btn-color: #38bdf8;
+            --bs-btn-border-color: rgba(56, 189, 248, 0.5);
+            --bs-btn-hover-color: #0a0f1d;
+            --bs-btn-hover-bg: #38bdf8;
+            --bs-btn-hover-border-color: #38bdf8;
+        }
+        .btn-check:checked + .btn-outline-primary {
+            background: linear-gradient(135deg, #0ea5e9, #0d9488) !important;
+            border-color: transparent !important;
+            color: #fff !important;
+            box-shadow: 0 3px 12px rgba(14, 165, 233, 0.28);
+        }
+
+        .btn-success {
+            --bs-btn-color: #fff;
+            --bs-btn-bg: #0f766e;
+            --bs-btn-border-color: #0f766e;
+            --bs-btn-hover-color: #fff;
+            --bs-btn-hover-bg: #115e59;
+            --bs-btn-hover-border-color: #115e59;
+            --bs-btn-active-bg: #134e4a;
+            --bs-btn-active-border-color: #134e4a;
+        }
+        [data-bs-theme="dark"] .btn-success {
+            --bs-btn-bg: #0d9488;
+            --bs-btn-border-color: #0d9488;
+            --bs-btn-hover-bg: #14b8a6;
+            --bs-btn-hover-border-color: #14b8a6;
+        }
+        .btn-outline-success {
+            --bs-btn-color: #0f766e;
+            --bs-btn-border-color: rgba(15, 118, 110, 0.55);
+            --bs-btn-hover-color: #fff;
+            --bs-btn-hover-bg: #0f766e;
+            --bs-btn-hover-border-color: #0f766e;
+            --bs-btn-active-color: #fff;
+            --bs-btn-active-bg: #115e59;
+            --bs-btn-active-border-color: #115e59;
+        }
+        [data-bs-theme="dark"] .btn-outline-success {
+            --bs-btn-color: #2dd4bf;
+            --bs-btn-border-color: rgba(45, 212, 191, 0.5);
+            --bs-btn-hover-color: #0a0f1d;
+            --bs-btn-hover-bg: #2dd4bf;
+            --bs-btn-hover-border-color: #2dd4bf;
+        }
+
+        .btn-info {
+            --bs-btn-color: #fff;
+            --bs-btn-bg: #0891b2;
+            --bs-btn-border-color: #0891b2;
+            --bs-btn-hover-color: #fff;
+            --bs-btn-hover-bg: #0e7490;
+            --bs-btn-hover-border-color: #0e7490;
+        }
+        .btn-outline-info {
+            --bs-btn-color: #0891b2;
+            --bs-btn-border-color: rgba(8, 145, 178, 0.55);
+            --bs-btn-hover-color: #fff;
+            --bs-btn-hover-bg: #0891b2;
+            --bs-btn-hover-border-color: #0891b2;
+        }
+        [data-bs-theme="dark"] .btn-outline-info {
+            --bs-btn-color: #22d3ee;
+            --bs-btn-border-color: rgba(34, 211, 238, 0.5);
+            --bs-btn-hover-color: #0a0f1d;
+            --bs-btn-hover-bg: #22d3ee;
+            --bs-btn-hover-border-color: #22d3ee;
+        }
+
+        .btn-warning {
+            --bs-btn-color: #fff;
+            --bs-btn-bg: #d97706;
+            --bs-btn-border-color: #d97706;
+            --bs-btn-hover-color: #fff;
+            --bs-btn-hover-bg: #b45309;
+            --bs-btn-hover-border-color: #b45309;
+        }
+        .btn-outline-warning {
+            --bs-btn-color: #b45309;
+            --bs-btn-border-color: rgba(217, 119, 6, 0.55);
+            --bs-btn-hover-color: #fff;
+            --bs-btn-hover-bg: #d97706;
+            --bs-btn-hover-border-color: #d97706;
+        }
+        [data-bs-theme="dark"] .btn-outline-warning {
+            --bs-btn-color: #fbbf24;
+            --bs-btn-border-color: rgba(251, 191, 36, 0.5);
+            --bs-btn-hover-color: #0a0f1d;
+            --bs-btn-hover-bg: #fbbf24;
+            --bs-btn-hover-border-color: #fbbf24;
+        }
+
+        .btn-danger {
+            --bs-btn-color: #fff;
+            --bs-btn-bg: #be123c;
+            --bs-btn-border-color: #be123c;
+            --bs-btn-hover-color: #fff;
+            --bs-btn-hover-bg: #9f1239;
+            --bs-btn-hover-border-color: #9f1239;
+        }
+        .btn-outline-danger {
+            --bs-btn-color: #be123c;
+            --bs-btn-border-color: rgba(190, 18, 60, 0.55);
+            --bs-btn-hover-color: #fff;
+            --bs-btn-hover-bg: #be123c;
+            --bs-btn-hover-border-color: #be123c;
+        }
+        [data-bs-theme="dark"] .btn-outline-danger {
+            --bs-btn-color: #fb7185;
+            --bs-btn-border-color: rgba(251, 113, 133, 0.5);
+            --bs-btn-hover-color: #0a0f1d;
+            --bs-btn-hover-bg: #fb7185;
+            --bs-btn-hover-border-color: #fb7185;
+        }
+
+        .btn-secondary {
+            --bs-btn-color: #fff;
+            --bs-btn-bg: #475569;
+            --bs-btn-border-color: #475569;
+            --bs-btn-hover-color: #fff;
+            --bs-btn-hover-bg: #334155;
+            --bs-btn-hover-border-color: #334155;
+        }
+        .btn-outline-secondary {
+            --bs-btn-color: #475569;
+            --bs-btn-border-color: rgba(100, 116, 139, 0.42);
+            --bs-btn-hover-color: #fff;
+            --bs-btn-hover-bg: #475569;
+            --bs-btn-hover-border-color: #475569;
+        }
+        [data-bs-theme="dark"] .btn-outline-secondary {
+            --bs-btn-color: #cbd5e1;
+            --bs-btn-border-color: rgba(148, 163, 184, 0.35);
+            --bs-btn-hover-color: #0f172a;
+            --bs-btn-hover-bg: #cbd5e1;
+            --bs-btn-hover-border-color: #cbd5e1;
+        }
+
+        .dropdown-menu {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-card);
+            backdrop-filter: blur(18px);
+            border-radius: 12px;
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+            padding: 0.4rem;
+        }
+        .dropdown-item {
+            border-radius: 8px;
+            font-size: 0.9rem;
+            padding: 0.45rem 0.85rem;
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+        .dropdown-item:hover, .dropdown-item:focus {
+            background-color: rgba(14, 165, 233, 0.12);
+            color: var(--brand-primary);
+        }
+        .dropdown-item.text-danger:hover, .dropdown-item.text-danger:focus {
+            background-color: rgba(190, 18, 60, 0.12);
+            color: #be123c !important;
+        }
+        [data-bs-theme="dark"] .dropdown-item.text-danger:hover,
+        [data-bs-theme="dark"] .dropdown-item.text-danger:focus {
+            color: #fb7185 !important;
         }
         
         pre {
@@ -127,6 +330,34 @@
             font-weight: 500;
             letter-spacing: 0.01em;
         }
+
+        /* Sponsor & Partner Logos (Light Gray styling with interactive hover) */
+        .sponsor-card {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-card);
+            border-radius: 12px;
+            transition: all 0.25s ease;
+        }
+        .sponsor-card:hover {
+            border-color: rgba(14, 165, 233, 0.45) !important;
+            transform: translateY(-3px);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+        }
+        .sponsor-logo {
+            max-height: 55px;
+            max-width: 140px;
+            object-fit: contain;
+            filter: grayscale(100%) invert(0.85) opacity(0.8);
+            transition: all 0.3s ease;
+        }
+        [data-bs-theme="light"] .sponsor-logo {
+            filter: grayscale(100%) opacity(0.55);
+        }
+        .sponsor-card:hover .sponsor-logo {
+            filter: none !important;
+            opacity: 1 !important;
+            transform: scale(1.05);
+        }
     </style>
 </head>
 <body>
@@ -139,26 +370,86 @@
                 <span class="navbar-toggler-icon"></span>
             </button>
             <div class="collapse navbar-collapse" id="navbarNav">
+                {% set nav_identity = request.state.account_identity if request and request.state else None %}
+                {% set nav_is_admin = request.state.is_admin if request and request.state else False %}
                 <ul class="navbar-nav ms-auto gap-2 align-items-center">
                     <li class="nav-item">
-                        <a class="nav-link {% if active_tab == 'dashboard' %}active{% endif %}" href="/">Dashboard</a>
+                        <a class="nav-link {% if active_tab == 'home' %}active{% endif %}" href="/">Home</a>
                     </li>
                     <li class="nav-item">
                         <a class="nav-link {% if active_tab == 'datasets' %}active{% endif %}" href="/datasets">Datasets</a>
                     </li>
+                    <li class="nav-item dropdown">
+                        <a class="nav-link dropdown-toggle {% if active_tab in ('targets', 'target_models', 'annotate', 'models', 'admet', 'express', 'analytics', 'explore') %}active{% endif %}"
+                           href="#" id="analysisNavDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                            Analysis
+                        </a>
+                        <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="analysisNavDropdown">
+                            <li><a class="dropdown-item {% if active_tab == 'targets' %}active{% endif %}" href="/targets">Biological Targets</a></li>
+                            <li><a class="dropdown-item {% if active_tab == 'target_models' %}active{% endif %}" href="/targets/models">Target Potency Models</a></li>
+                            <li><a class="dropdown-item {% if active_tab == 'annotate' %}active{% endif %}" href="/annotate">Annotate</a></li>
+                            <li><a class="dropdown-item {% if active_tab == 'models' %}active{% endif %}" href="/models">AMP Prediction</a></li>
+                            <li><a class="dropdown-item {% if active_tab == 'admet' %}active{% endif %}" href="/admet">ADMET</a></li>
+                            <li><a class="dropdown-item {% if active_tab == 'express' %}active{% endif %}" href="/express">Expression Wizard</a></li>
+                            <li><hr class="dropdown-divider"></li>
+                            <li><a class="dropdown-item {% if active_tab in ('analytics', 'explore') %}active{% endif %}" href="/explore">Explore</a></li>
+                        </ul>
+                    </li>
+                    {# "Submit Data" lives only in the account dropdown below: submission needs a
+                       signed-in contributor, so a top-level entry sent anonymous visitors to a
+                       sign-in prompt and showed the same link twice to everyone else. #}
                     <li class="nav-item">
-                        <a class="nav-link {% if active_tab == 'models' %}active{% endif %}" href="/models">ML Models</a>
+                        <a class="nav-link {% if active_tab == 'api_docs' %}active{% endif %}" href="/docs">Docs</a>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link {% if active_tab == 'analytics' %}active{% endif %}" href="/analytics">Analytics</a>
+                        <a class="nav-link {% if active_tab == 'about' %}active{% endif %}" href="/about">About</a>
                     </li>
-                    <li class="nav-item">
-                        <a class="nav-link {% if active_tab == 'databases' %}active{% endif %}" href="/databases">External DBs</a>
+                    {# Unified Account & Admin menu: Admin links are shown ONLY to users with admin role #}
+                    <li class="nav-item dropdown">
+                        <a class="nav-link dropdown-toggle d-inline-flex align-items-center gap-1 {% if active_tab in ('account', 'admin') %}active{% endif %}"
+                           href="#" id="accountNavDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                            {% if nav_identity %}
+                                <span>{{ nav_identity.username }}</span>
+                                {% if nav_is_admin %}
+                                <span class="badge bg-primary" style="font-size: 0.65rem;">Admin</span>
+                                {% endif %}
+                            {% else %}
+                                Account
+                            {% endif %}
+                        </a>
+                        <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="accountNavDropdown">
+                            {% if nav_identity %}
+                            <li><span class="dropdown-header small text-muted">{{ nav_identity.full_name }}</span></li>
+                            <li><a class="dropdown-item" href="/submit">Submit Data</a></li>
+                            <li><a class="dropdown-item" href="/account">My Account &amp; Submissions</a></li>
+                            <li><a class="dropdown-item" href="/account/change-password">Change Password</a></li>
+                            {% if nav_is_admin %}
+                            <li><hr class="dropdown-divider"></li>
+                            <li><span class="dropdown-header small text-uppercase text-muted">Administration</span></li>
+                            <li><a class="dropdown-item" href="/admin">Admin Dashboard</a></li>
+                            <li><a class="dropdown-item" href="/admin/analytics">Live Analytics</a></li>
+                            <li><a class="dropdown-item" href="/admin/users">User &amp; Role Management</a></li>
+                            <li><a class="dropdown-item" href="/admin/curation">Curation Queue</a></li>
+                            <li><a class="dropdown-item" href="/admin/submissions">Form Submissions</a></li>
+                            <li><a class="dropdown-item" href="/admin/pdf-jobs">PDF Extraction Jobs</a></li>
+                            <li><a class="dropdown-item" href="/admin/issues">User-Reported Issues</a></li>
+                            {% endif %}
+                            <li><hr class="dropdown-divider"></li>
+                            <li>
+                                <form method="post" action="/logout" class="m-0">
+                                    <button type="submit" class="dropdown-item text-danger">Sign out</button>
+                                </form>
+                            </li>
+                            {% else %}
+                            <li><a class="dropdown-item" href="/login">Sign In</a></li>
+                            <li><a class="dropdown-item" href="/register">Register Account</a></li>
+                            {% endif %}
+                        </ul>
                     </li>
                     <!-- Theme Toggle Button -->
                     <li class="nav-item ms-lg-3">
                         <button class="btn btn-outline-secondary btn-sm rounded-circle d-flex align-items-center justify-content-center" id="themeToggleBtn" style="width: 38px; height: 38px;" title="Toggle Day/Night Mode">
-                            <span id="themeToggleIcon">🌙</span>
+                            <span id="themeToggleIcon">☀️</span>
                         </button>
                     </li>
                 </ul>
@@ -171,7 +462,7 @@
     </div>
     
     <footer class="text-center py-5 border-top border-secondary-subtle mt-5">
-        <p class="text-muted mb-0">&copy; 2026 sAMPle. Advanced Antimicrobial Peptide Discovery Platform.</p>
+        <p class="text-muted mb-0">&copy; 2026 sAMPle.</p>
     </footer>
 
     <!-- Bootstrap 5 JS Bundle -->
@@ -187,7 +478,7 @@
             // The theme itself is applied by the inline script in <head>, before the body is
             // parsed. Only the icon is set here, because the button it belongs to does not exist
             // until the navbar has been parsed.
-            const savedTheme = htmlElement.getAttribute("data-bs-theme") || "dark";
+            const savedTheme = htmlElement.getAttribute("data-bs-theme") || "light";
             icon.textContent = savedTheme === "light" ? "☀️" : "🌙";
 
             btn.addEventListener("click", () => {

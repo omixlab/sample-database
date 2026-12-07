@@ -2,10 +2,11 @@
 .env
 
 # Everything the pipeline reads or writes. ~127 GB when fully populated, all of it either
-# downloaded or reproducible by `make all`. `data/README.md` documents the layout and is the one
-# file here that IS tracked.
+# downloaded or reproducible by `make all`. `data/README.md` and `data/prompts/` are tracked here.
 data/*
 !data/README.md
+!data/prompts/
+!data/prompts/*
 
 # Python
 __pycache__/

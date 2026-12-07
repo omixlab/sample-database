@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <a href="/admin" class="btn btn-outline-secondary btn-sm">&larr; Back to Administration</a>
+    <span class="small text-muted">Signed in as <code>{{ username }}</code></span>
+</div>
+
+<div class="card p-4 mb-4">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+        <div>
+            <h1 class="display-6 fw-bold mb-1"><span class="text-gradient">User-Reported Issues</span></h1>
+            <p class="text-muted small mb-0">
+                Discrepancies flagged by visitors on peptide records, metadata, or biological activities.
+                Inspect any issue to verify and apply durable corrections directly.
+            </p>
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="/admin/issues?status=open{% if scope %}&scope={{ scope }}{% endif %}{% if action_type %}&action_type={{ action_type }}{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}"
+               class="btn btn-sm {{ 'btn-warning' if status == 'open' else 'btn-outline-secondary' }}">
+                Open <span class="badge bg-dark ms-1">{{ counts.open }}</span>
+            </a>
+            <a href="/admin/issues?status=resolved{% if scope %}&scope={{ scope }}{% endif %}{% if action_type %}&action_type={{ action_type }}{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}"
+               class="btn btn-sm {{ 'btn-success' if status == 'resolved' else 'btn-outline-secondary' }}">
+                Resolved <span class="badge bg-dark ms-1">{{ counts.resolved }}</span>
+            </a>
+            <a href="/admin/issues?status=dismissed{% if scope %}&scope={{ scope }}{% endif %}{% if action_type %}&action_type={{ action_type }}{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}"
+               class="btn btn-sm {{ 'btn-secondary' if status == 'dismissed' else 'btn-outline-secondary' }}">
+                Dismissed <span class="badge bg-dark ms-1">{{ counts.dismissed }}</span>
+            </a>
+            <a href="/admin/issues?status=all{% if scope %}&scope={{ scope }}{% endif %}{% if action_type %}&action_type={{ action_type }}{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}"
+               class="btn btn-sm {{ 'btn-primary' if status == 'all' else 'btn-outline-secondary' }}">
+                All <span class="badge bg-dark ms-1">{{ counts.total }}</span>
+            </a>
+        </div>
+    </div>
+
+    <form method="get" action="/admin/issues" class="row g-2 align-items-end mt-3">
+        <input type="hidden" name="status" value="{{ status }}">
+        <div class="col-sm-4 col-md-3">
+            <label for="action_type" class="form-label small text-muted text-uppercase fw-bold">Submission Type</label>
+            <select id="action_type" name="action_type" class="form-select form-select-sm">
+                <option value="" {{ 'selected' if not action_type else '' }}>All types</option>
+                <option value="comment" {{ 'selected' if action_type == 'comment' else '' }}>Comment</option>
+                <option value="update" {{ 'selected' if action_type == 'update' else '' }}>Suggested Update</option>
+                <option value="remove_activity" {{ 'selected' if action_type == 'remove_activity' else '' }}>Remove Activity</option>
+                <option value="remove_peptide" {{ 'selected' if action_type == 'remove_peptide' else '' }}>Remove Peptide</option>
+            </select>
+        </div>
+        <div class="col-sm-4 col-md-3">
+            <label for="scope" class="form-label small text-muted text-uppercase fw-bold">Category</label>
+            <select id="scope" name="scope" class="form-select form-select-sm">
+                <option value="" {{ 'selected' if not scope else '' }}>All categories</option>
+                <option value="record" {{ 'selected' if scope == 'record' else '' }}>Record</option>
+                <option value="metadata" {{ 'selected' if scope == 'metadata' else '' }}>Metadata</option>
+                <option value="activity" {{ 'selected' if scope == 'activity' else '' }}>Activity</option>
+            </select>
+        </div>
+        <div class="col-sm-4 col-md-4">
+            <label for="q" class="form-label small text-muted text-uppercase fw-bold">Search</label>
+            <input id="q" name="q" class="form-control form-control-sm" value="{{ query }}"
+                   placeholder="Entry ID, comment, field, or organism...">
+        </div>
+        <div class="col-sm-12 col-md-2">
+            <button type="submit" class="btn btn-outline-primary btn-sm w-100">Filter</button>
+        </div>
+    </form>
+</div>
+
+{% if message %}<div class="alert alert-success" role="status">{{ message }}</div>{% endif %}
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+
+<div class="card p-4">
+    {% if issues %}
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Status</th>
+                    <th>Type &amp; Category</th>
+                    <th>Entry</th>
+                    <th>Flagged Item &amp; Comment</th>
+                    <th>Reporter</th>
+                    <th>Submitted</th>
+                    <th class="text-end">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in issues %}
+                <tr>
+                    <td class="font-monospace small text-muted">#{{ item.id }}</td>
+                    <td>
+                        {% if item.status == 'open' %}
+                        <span class="badge bg-warning text-dark">open</span>
+                        {% elif item.status == 'resolved' %}
+                        <span class="badge bg-success">resolved</span>
+                        {% else %}
+                        <span class="badge bg-secondary">dismissed</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if item.action_type == 'remove_peptide' or item.action_type == 'remove_activity' %}
+                        <span class="badge bg-danger">{{ item.action_label }}</span>
+                        {% elif item.action_type == 'comment' %}
+                        <span class="badge bg-info text-dark">{{ item.action_label }}</span>
+                        {% else %}
+                        <span class="badge bg-primary">{{ item.action_label }}</span>
+                        {% endif %}
+                        <div class="mt-1">
+                            {% if item.scope == 'activity' %}
+                            <span class="badge bg-info-subtle text-info-emphasis border border-info">Activity</span>
+                            {% elif item.scope == 'metadata' %}
+                            <span class="badge bg-primary-subtle text-primary-emphasis border border-primary">Metadata</span>
+                            {% else %}
+                            <span class="badge bg-secondary-subtle text-secondary-emphasis border">Record</span>
+                            {% endif %}
+                            {% if item.field_name %}
+                            <span class="small text-muted font-monospace ms-1">{{ item.field_name }}</span>
+                            {% endif %}
+                        </div>
+                    </td>
+                    <td>
+                        <a href="/admin/issues/{{ item.id }}" class="font-monospace fw-bold text-decoration-none">
+                            {{ item.entry_id }}
+                        </a>
+                        <div>
+                            <a href="/search/peptide/{{ item.entry_id }}" target="_blank" rel="noopener noreferrer"
+                               class="small text-muted text-decoration-none">public page &#8599;</a>
+                        </div>
+                    </td>
+                    <td style="max-width: 360px;">
+                        {% if item.target_summary %}
+                        <div class="small fw-semibold mb-1">{{ item.target_summary }}</div>
+                        {% endif %}
+                        <div class="small text-muted text-truncate" title="{{ item.description }}">{{ item.description }}</div>
+                        {% if item.suggested_value %}
+                        <div class="small text-success mt-1">Suggested: <code>{{ item.suggested_value }}</code></div>
+                        {% endif %}
+                    </td>
+                    <td class="small">
+                        {% if item.reporter_name or item.reporter_email %}
+                        <div>{{ item.reporter_name or 'Anonymous' }}</div>
+                        {% if item.reporter_email %}
+                        <div class="text-muted">{{ item.reporter_email }}</div>
+                        {% endif %}
+                        {% else %}
+                        <span class="text-muted">Anonymous</span>
+                        {% endif %}
+                    </td>
+                    <td class="small text-muted text-nowrap">{{ item.created_at[:16]|replace('T', ' ') }}</td>
+                    <td class="text-end">
+                        <a href="/admin/issues/{{ item.id }}" class="btn btn-gradient btn-sm">Inspect &amp; Fix</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="text-center py-5 text-muted">
+        <p class="mb-1 fw-semibold">No {{ '' if status == 'all' else status ~ ' ' }}issues match this filter.</p>
+        <p class="small mb-0">When visitors submit an issue from any peptide page, it will appear here.</p>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,397 @@
+{% extends "base.html" %}
+
+{% macro sort_link(key, label, numeric=false) -%}
+{# Clicking the active column flips its direction; any other column starts descending, which for
+   potency and value means strongest first. #}
+{%- set next_dir = 'asc' if (sort == key and direction == 'desc') else 'desc' -%}
+<a href="/targets/detail?{{ sort_query }}&sort={{ key }}&direction={{ next_dir }}"
+   class="text-decoration-none {% if sort == key %}fw-bold{% else %}text-muted{% endif %}">
+    {{ label }}{% if sort == key %} {{ '&darr;'|safe if direction == 'desc' else '&uarr;'|safe }}{% endif %}
+</a>
+{%- endmacro %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12">
+        <p class="small mb-1"><a href="/targets" class="text-decoration-none">&larr; All biological targets</a></p>
+        <h1 class="h2 fw-bold mb-2">{{ target }}</h1>
+        <p class="text-muted mb-0">
+            {{ "{:,}".format(n_peptides) }} peptide{{ "" if n_peptides == 1 else "s" }} across
+            {{ "{:,}".format(total) }} measurement{{ "" if total == 1 else "s" }}
+            {% if include_strains %}<span class="small">(including named strains and sub-lines)</span>{% endif %}
+            {% if exclude_anomalies %}<span class="badge bg-info-subtle text-info-emphasis ms-2">Anomalies excluded</span>{% endif %}
+        </p>
+    </div>
+</div>
+
+{% if target_models %}
+<div class="card p-4 mb-4 border-primary-subtle">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+            <h2 class="h5 fw-bold mb-1">Organism-Specific Potency Regression Model{{ "" if target_models|length == 1 else "s" }}</h2>
+            <p class="small text-muted mb-0">
+                Validated default XGBoost regression models (40% CD-HIT cluster-aware split, R&sup2; &ge; 0.50,
+                zero unit/metric mixing) with standardized <em>k</em>-NN Domain of Applicability analysis.
+            </p>
+        </div>
+        <a href="/targets/models?target={{ target|urlencode }}" class="btn btn-sm btn-gradient">Open Potency Predictor</a>
+    </div>
+    <div class="row g-3">
+        {% for m in target_models %}
+        {% set met = m.metrics or {} %}
+        {% set h = met.holdout or {} %}
+        {% set ad = met.applicability_domain or {} %}
+        <div class="col-md-6">
+            <div class="p-3 rounded border bg-body-tertiary d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                    <div class="fw-semibold">
+                        {{ m.metric_name or m.assay_type }} <span class="badge bg-info-subtle text-info-emphasis">{{ m.unit }}</span>
+                    </div>
+                    <div class="small text-muted font-monospace">
+                        R&sup2;={{ "%.3f"|format(h.r2) if h.r2 is not none else '—' }}
+                        &bull; &rho;={{ "%.3f"|format(h.spearman_r) if h.spearman_r is not none else '—' }}
+                        &bull; RMSE={{ "%.3f"|format(h.rmse) if h.rmse is not none else '—' }}
+                        &bull; AD &tau;={{ "%.2f"|format(ad.threshold) if ad.threshold is not none else '—' }}
+                    </div>
+                </div>
+                <div class="btn-group btn-group-sm">
+                    <a href="/targets/models?model_id={{ m.model_id|urlencode }}" class="btn btn-gradient">Predict</a>
+                    <a href="/models/{{ m.model_id }}/dataset" class="btn btn-outline-secondary">Validation</a>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
+
+<div class="card p-4 mb-4">
+    <form method="get" action="/targets/detail" class="row g-3 align-items-end">
+        <input type="hidden" name="target" value="{{ target }}">
+        <input type="hidden" name="sort" value="{{ sort }}">
+        <input type="hidden" name="direction" value="{{ direction }}">
+        {% if sar %}<input type="hidden" name="sar" value="1">{% endif %}
+        <div class="col-md-2">
+            <label class="form-label small text-muted mb-1">Activity type</label>
+            <select name="activity_group" class="form-select form-select-sm">
+                <option value="">-- All --</option>
+                {% for name, n in facets.activity_groups %}
+                <option value="{{ name }}" {% if activity_group|lower == name|lower %}selected{% endif %}>{{ name }} ({{ "{:,}".format(n) }})</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label small text-muted mb-1">Metric</label>
+            <select name="metric" class="form-select form-select-sm">
+                <option value="">-- All --</option>
+                {% for name, n in facets.metrics %}
+                <option value="{{ name }}" {% if metric|lower == name|lower %}selected{% endif %}>{{ name }} ({{ "{:,}".format(n) }})</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label small text-muted mb-1">Unit</label>
+            {# Required for the SAR report: a correlation across units either compares
+               incommensurable numbers or leans on the molar conversion, whose molecular-weight
+               divisor is itself one of the descriptors under test. #}
+            <select name="unit" class="form-select form-select-sm">
+                <option value="">-- All --</option>
+                {% for name, n in facets.units %}
+                <option value="{{ name }}" {% if unit|lower == name|lower %}selected{% endif %}>{{ name }} ({{ "{:,}".format(n) }})</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label small text-muted mb-1">Strains and sub-lines</label>
+            <select name="strains" class="form-select form-select-sm">
+                <option value="1" {% if include_strains %}selected{% endif %}>Include strains</option>
+                <option value="0" {% if not include_strains %}selected{% endif %}>Exact name only</option>
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label small text-muted mb-1">Anomalies</label>
+            <select name="exclude_anomalies" class="form-select form-select-sm"
+                    title="Filter out peptide sequences flagged as Isolation Forest anomalies">
+                <option value="0" {% if not exclude_anomalies %}selected{% endif %}>Include all</option>
+                <option value="1" {% if exclude_anomalies %}selected{% endif %}>Exclude anomalies</option>
+            </select>
+        </div>
+        <div class="col-md-2">
+            <button type="submit" class="btn btn-gradient btn-sm w-100">Apply filters</button>
+        </div>
+    </form>
+</div>
+
+<div class="card p-4 mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div>
+            <h2 class="h5 fw-bold mb-1">Measured activities</h2>
+            {% if total > 0 %}
+            <p class="small text-muted mb-0">
+                Showing {{ "{:,}".format((page - 1) * per_page + 1) }}&ndash;{{ "{:,}".format([page * per_page, total]|min) }}
+                of {{ "{:,}".format(total) }}, ranked by {{ sort }} {{ 'descending' if direction == 'desc' else 'ascending' }}
+            </p>
+            {% endif %}
+        </div>
+        {% if rows %}
+        <div class="btn-group btn-group-sm" role="group" aria-label="Download this cohort">
+            <a class="btn btn-outline-primary" href="/targets/export?{{ query_string }}&sort={{ sort }}&direction={{ direction }}&format=json">JSON</a>
+            <a class="btn btn-outline-primary" href="/targets/export?{{ query_string }}&sort={{ sort }}&direction={{ direction }}&format=csv">CSV</a>
+            <a class="btn btn-outline-primary" href="/targets/export?{{ query_string }}&sort={{ sort }}&direction={{ direction }}&format=fasta">FASTA</a>
+        </div>
+        {% endif %}
+    </div>
+
+    {% if total > export_limit %}
+    <p class="small text-muted">A download carries the first {{ "{:,}".format(export_limit) }} rows of this ranking; filter by metric to export a cohort whole.</p>
+    {% endif %}
+
+    <div class="table-responsive">
+        <table class="table table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>{{ sort_link('entry_id', 'Peptide') }}</th>
+                    <th>Sequence</th>
+                    <th class="text-end">{{ sort_link('length', 'Length') }}</th>
+                    <th>{{ sort_link('activity', 'Activity') }}</th>
+                    <th>{{ sort_link('metric', 'Metric') }}</th>
+                    <th class="text-end">Reported</th>
+                    <th class="text-end">{{ sort_link('value', 'µM') }}</th>
+                    <th class="text-end">{{ sort_link('potency', 'Potency') }}</th>
+                    {% if include_strains %}<th>{{ sort_link('target', 'Strain') }}</th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                <tr>
+                    <td>
+                        <a href="/search/peptide/{{ row.entry_id }}" class="fw-semibold text-decoration-none">{{ row.entry_id }}</a>
+                        {% if row.is_anomaly %}<span class="badge bg-warning-subtle text-warning-emphasis ms-1" title="Flagged as an Isolation Forest sequence anomaly">Anomaly</span>{% endif %}
+                    </td>
+                    <td class="font-monospace small" style="max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{{ row.sequence }}">{{ row.sequence }}</td>
+                    <td class="text-end">{{ row.length }}</td>
+                    <td><span class="badge bg-secondary">{{ row.activity_group or '—' }}</span></td>
+                    <td>{{ row.activity_type or '—' }}</td>
+                    <td class="text-end font-monospace small">
+                        {% if row.value is not none %}{{ "%g"|format(row.value) }} {{ row.unit or '' }}{% else %}&mdash;{% endif %}
+                    </td>
+                    <td class="text-end font-monospace small">
+                        {% if row.value_uM is not none %}{{ "%.3g"|format(row.value_uM) }}{% else %}&mdash;{% endif %}
+                    </td>
+                    <td class="text-end font-monospace small">
+                        {% if row.potency is not none %}{{ "%.2f"|format(row.potency) }}{% else %}&mdash;{% endif %}
+                    </td>
+                    {% if include_strains %}<td class="small">{{ row.target_organism }}</td>{% endif %}
+                </tr>
+                {% endfor %}
+                {% if not rows %}
+                <tr><td colspan="9" class="text-center py-4 text-muted">No measurement matches those filters.</td></tr>
+                {% endif %}
+            </tbody>
+        </table>
+    </div>
+    <p class="small text-muted mt-2 mb-0">
+        Potency is &minus;log<sub>10</sub>[M], so a higher number is a more potent peptide. The µM
+        and potency columns are blank where the reported measurement has no molar form &mdash; a
+        percentage, or a unit this release could not convert.
+    </p>
+
+    {% if pages > 1 %}
+    {% set window_start = [1, page - 2]|max %}
+    {% set window_end = [pages, page + 2]|min %}
+    <nav aria-label="Activities" class="mt-3">
+        <ul class="pagination pagination-sm justify-content-center mb-0 flex-wrap">
+            <li class="page-item {% if page == 1 %}disabled{% endif %}">
+                <a class="page-link" href="/targets/detail?{{ sort_query }}&sort={{ sort }}&direction={{ direction }}&page=1">First</a>
+            </li>
+            <li class="page-item {% if page == 1 %}disabled{% endif %}">
+                <a class="page-link" href="/targets/detail?{{ sort_query }}&sort={{ sort }}&direction={{ direction }}&page={{ page - 1 }}">Previous</a>
+            </li>
+            {% if window_start > 1 %}<li class="page-item disabled"><span class="page-link">&hellip;</span></li>{% endif %}
+            {% for p in range(window_start, window_end + 1) %}
+            <li class="page-item {% if p == page %}active{% endif %}">
+                <a class="page-link" href="/targets/detail?{{ sort_query }}&sort={{ sort }}&direction={{ direction }}&page={{ p }}">{{ p }}</a>
+            </li>
+            {% endfor %}
+            {% if window_end < pages %}<li class="page-item disabled"><span class="page-link">&hellip;</span></li>{% endif %}
+            <li class="page-item {% if page == pages %}disabled{% endif %}">
+                <a class="page-link" href="/targets/detail?{{ sort_query }}&sort={{ sort }}&direction={{ direction }}&page={{ page + 1 }}">Next</a>
+            </li>
+            <li class="page-item {% if page == pages %}disabled{% endif %}">
+                <a class="page-link" href="/targets/detail?{{ sort_query }}&sort={{ sort }}&direction={{ direction }}&page={{ pages }}">Last</a>
+            </li>
+        </ul>
+        <p class="text-center text-muted small mt-2 mb-0">Page {{ "{:,}".format(page) }} of {{ "{:,}".format(pages) }}</p>
+    </nav>
+    {% endif %}
+</div>
+
+
+<div class="card p-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div>
+            <h2 class="h5 fw-bold mb-1">Structure&ndash;activity report</h2>
+            <p class="small text-muted mb-0">
+                How each peptide's descriptors track its activity against this target. Spearman
+                rank correlation against the median activity per peptide, so repeat measurements
+                count once and a long-tailed descriptor cannot be carried by a few extreme values.
+            </p>
+        </div>
+        <div class="btn-group btn-group-sm" role="group">
+            {% if sar and sar.ready %}
+            <a class="btn btn-outline-primary" href="/targets/sar.csv?{{ query_string }}">Download CSV</a>
+            {% endif %}
+            <a class="btn {% if sar %}btn-outline-secondary{% else %}btn-gradient{% endif %}"
+               href="/targets/detail?{{ query_string }}&sort={{ sort }}&direction={{ direction }}{% if not sar %}&sar=1{% endif %}">
+                {{ "Hide report" if sar else "Build report" }}
+            </a>
+        </div>
+    </div>
+
+    <form method="get" action="/targets/detail" class="row g-2 align-items-end mb-3">
+        <input type="hidden" name="target" value="{{ target }}">
+        <input type="hidden" name="activity_group" value="{{ activity_group }}">
+        <input type="hidden" name="metric" value="{{ metric }}">
+        <input type="hidden" name="unit" value="{{ unit }}">
+        <input type="hidden" name="strains" value="{{ 1 if include_strains else 0 }}">
+        {% if exclude_anomalies %}<input type="hidden" name="exclude_anomalies" value="1">{% endif %}
+        <input type="hidden" name="sort" value="{{ sort }}">
+        <input type="hidden" name="direction" value="{{ direction }}">
+        {% if sar %}<input type="hidden" name="sar" value="1">{% endif %}
+        <div class="col-md-5">
+            <label class="form-label small text-muted mb-1">Collapse repeats by</label>
+            <select name="group_by" class="form-select form-select-sm" onchange="this.form.submit()">
+                {% for key, label in groupings.items() %}
+                <option value="{{ key }}" {% if group_by == key %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-7">
+            <p class="small text-muted mb-1">
+                One peptide contributes one point to a correlation. Grouping by sequence merges
+                records holding the same peptide under different identifiers; grouping by record
+                keeps the release's own rows.
+                {% if sar and sar.ready %}
+                {% if sar.n_merged %}
+                <strong>{{ "{:,}".format(sar.n_merged) }}</strong> of
+                {{ "{:,}".format(sar.n_entries) }} records merged here.
+                {% else %}
+                The two agree on this cohort &mdash; no sequence is held by more than one record.
+                {% endif %}
+                {% endif %}
+            </p>
+        </div>
+    </form>
+
+    {% if not sar %}
+    <p class="text-muted mb-0 small">
+        Pick an assay metric and a unit above, then build the report. Both are required: an MIC
+        and an IC<sub>50</sub> are not measured on the same scale, and measurements in different
+        units are not comparable either. Converting them to a common molar potency would not fix
+        that, because the conversion divides by molecular weight &mdash; one of the descriptors
+        under test &mdash; so the correlation would partly measure the conversion. Within one
+        reported unit no conversion is needed.
+    </p>
+    {% else %}
+
+    {% for caveat in sar.caveats %}
+    <div class="alert alert-warning py-2 small mb-3" role="alert">{{ caveat }}</div>
+    {% endfor %}
+
+    {% if sar.rows %}
+    <p class="small text-muted">
+        {{ "{:,}".format(sar.n_peptides) }} peptides with a usable {{ sar.unit }} measurement,
+        from {{ "{:,}".format(sar.n_measured) }} measurements of {{ sar.metric }},
+        collapsed by {{ sar.group_by }}.
+        Activity is {{ sar.activity_label }}, so a higher value is a more active peptide.
+        Quartiles run Q1 (least active) to Q4 (most active), each column holding that quartile's
+        median value for the descriptor &mdash; which is what shows a relationship that only
+        holds at one end of the range. <em>q</em> is the Benjamini&ndash;Hochberg adjusted
+        <em>p</em>-value across the {{ sar.rows|length }} descriptors tested.
+        <strong>Select a descriptor to plot it.</strong>
+    </p>
+    <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>Descriptor</th>
+                    <th class="text-end">Spearman &rho;</th>
+                    <th class="text-end"><em>q</em></th>
+                    <th class="text-end">Median</th>
+                    {% for q in sar.quartiles %}<th class="text-end small">{{ q.label }}</th>{% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in sar.rows %}
+                {% set plot_query = query_string ~ '&descriptor=' ~ row.key %}
+                <tr>
+                    <td>
+                        {# The plot is fetched only when a descriptor is opened: rendering all
+                           fifteen on every page view would cost a figure each for nothing. #}
+                        <a class="text-decoration-none sar-descriptor" role="button"
+                           data-bs-toggle="collapse" href="#plot-{{ row.key }}"
+                           aria-expanded="false" aria-controls="plot-{{ row.key }}"
+                           data-plot-src="/targets/sar/plot?{{ plot_query }}&format=svg">
+                            {{ row.label }} <span class="small text-muted">&#9662;</span>
+                        </a>
+                    </td>
+                    <td class="text-end font-monospace {% if row.significant %}fw-bold{% endif %}">
+                        {{ "%+.3f"|format(row.rho) }}
+                    </td>
+                    <td class="text-end font-monospace small {% if not row.significant %}text-muted{% endif %}">
+                        {% if row.q_value < 0.001 %}{{ "%.1e"|format(row.q_value) }}{% else %}{{ "%.3f"|format(row.q_value) }}{% endif %}
+                    </td>
+                    <td class="text-end font-monospace small text-muted">{{ "%g"|format(row.median) }}</td>
+                    {% for value in row.by_quartile %}
+                    <td class="text-end font-monospace small">{% if value is not none %}{{ "%g"|format(value) }}{% else %}&mdash;{% endif %}</td>
+                    {% endfor %}
+                </tr>
+                <tr class="collapse" id="plot-{{ row.key }}">
+                    <td colspan="{{ 4 + sar.quartiles|length }}" class="p-3">
+                        {# White panel in both themes: the figure is rendered light for download,
+                           so showing it on a dark card would frame it in the wrong colour. #}
+                        <div class="rounded border p-2 text-center" style="background:#ffffff;">
+                            <img class="img-fluid sar-plot" alt="{{ row.label }} against activity"
+                                 data-src="/targets/sar/plot?{{ plot_query }}&format=svg"
+                                 style="max-height: 460px;">
+                        </div>
+                        <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+                            <span class="small text-muted">Download this figure:</span>
+                            <div class="btn-group btn-group-sm" role="group" aria-label="Download formats">
+                                {% for fmt in ('png', 'tiff', 'svg', 'pdf') %}
+                                <a class="btn btn-outline-secondary"
+                                   href="/targets/sar/plot?{{ plot_query }}&format={{ fmt }}&download=1">{{ fmt|upper }}</a>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="small text-muted mb-0">
+        A positive &rho; means the descriptor rises with activity. Rows in bold hold at
+        <em>q</em> &le; 0.05. These are correlations across a curated literature cohort, not a
+        causal model: the peptides measured against one target are whatever was published, so a
+        descriptor can track activity because potent peptides of one family were studied together.
+    </p>
+    {% endif %}
+    {% endif %}
+</div>
+
+<script>
+    // Each plot is loaded on first expand and then left in place, so reopening a descriptor
+    // does not re-request a figure the browser already has.
+    document.addEventListener("DOMContentLoaded", () => {
+        document.querySelectorAll("tr.collapse").forEach((row) => {
+            row.addEventListener("show.bs.collapse", () => {
+                const img = row.querySelector("img.sar-plot");
+                if (img && !img.getAttribute("src")) {
+                    img.setAttribute("src", img.dataset.src);
+                }
+            }, { once: true });
+        });
+    });
+</script>
+{% endblock %}

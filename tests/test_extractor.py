@@ -17,7 +17,7 @@ The safety case matters as much as the failing ones: truncation analogues are re
 literature, so a short sequence the document states on its own must survive.
 """
 from sample import nlp as N
-from sample.extractor import _is_sequence_fragment
+from sample.extractor import _cell_line_species_word, _is_sequence_fragment
 
 
 class TestCataloguedSequenceFloor:
@@ -183,3 +183,40 @@ class TestTriageExemptionIsKeyedOnCatalogueMembership:
 
     def test_a_name_only_junk_candidate_is_not_exempt(self) -> None:
         assert not self._catalogued("CO2", {"peptide_name": "CO2", "peptide_sequence": ""})
+
+
+class TestCellLineSpeciesWord:
+    """
+    A measured failure from the live database, not an invented one: SAMPLE0000000030's
+    Plantaricin A was extracted with four Cytotoxicity/anticancer activities stamped
+    target_organism="Bos taurus", sourced from Zhao et al. 2006 (BBA Biomembranes
+    10.1016/j.bbamem.2006.03.037), whose abstract states plantaricin A "killed human leukemic
+    T-cells by both necrosis and apoptosis" -- no bovine subject anywhere in the paper. The
+    context sentence named the cell line by a code with no species word of its own and was
+    otherwise describing fetal bovine serum in the culture medium, and the un-guarded
+    .search() over the whole sentence landed on "bovine" for lack of anything else to find.
+    """
+
+    def test_a_serum_mention_with_no_other_species_word_resolves_to_nothing(self) -> None:
+        sentence = ("Cytotoxicity was assessed using Jurkat cells maintained in RPMI 1640 "
+                    "medium supplemented with 10% fetal bovine serum.")
+        assert _cell_line_species_word(sentence) is None
+
+    def test_bovine_serum_albumin_is_also_excluded(self) -> None:
+        sentence = "Cells were cultured in medium containing 1% bovine serum albumin."
+        assert _cell_line_species_word(sentence) is None
+
+    def test_a_genuine_bovine_cell_line_is_unaffected(self) -> None:
+        # MDBK is a real bovine kidney line; nothing here should make "bovine" look like a
+        # reagent just because the word exists -- only a serum/albumin product right after it.
+        sentence = "MDBK cells, a bovine kidney cell line, were used to assess cytotoxicity."
+        assert _cell_line_species_word(sentence) == "cow"
+
+    def test_the_real_species_elsewhere_in_the_sentence_still_wins(self) -> None:
+        sentence = ("Cells were grown in medium with bovine serum, and the murine P815 "
+                    "mastocytoma line was used for the assay.")
+        assert _cell_line_species_word(sentence) == "mouse"
+
+    def test_an_explicit_human_mention_is_unaffected(self) -> None:
+        sentence = "Human leukemic T-cells were killed by necrosis and apoptosis."
+        assert _cell_line_species_word(sentence) == "Human"

@@ -229,10 +229,18 @@ def admet_profile(sequence: str) -> Dict[str, Any]:
     raw = str(sequence or "").upper().strip()
     if not raw:
         return {}
+
+    from sample.cache import cache_get, cache_set, sha256_json
+
+    checksum = sha256_json({"v": 1, "seq": raw})
+    cached = cache_get("peptide_admet", checksum)
+    if isinstance(cached, dict):
+        return cached
+
     clean = _clean(raw)
 
     phys = physicochemical(raw)
-    return {
+    profile = {
         "sequence": raw,
         "length": len(raw),
         "non_standard_residues": len(raw) - len(clean),
@@ -245,3 +253,5 @@ def admet_profile(sequence: str) -> Dict[str, Any]:
         },
         "gaps": _gaps(),
     }
+    cache_set("peptide_admet", checksum, profile)
+    return profile

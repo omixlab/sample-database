@@ -93,6 +93,7 @@ def run_fallback_poller(poll_interval: float = 2.0):
                         "predicted_label": res.get("predicted_label"),
                         "value": res.get("value"),
                         "in_domain": res.get("in_domain"),
+                        "details": res.get("details"),
                         "error": None,
                     })
 

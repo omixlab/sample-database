@@ -1,0 +1,133 @@
+/*
+ * Shared theming for both Swagger UI surfaces this project serves -- the widget embedded in
+ * the dashboard at /docs, and the standalone page FastAPI serves at /api/v1/docs. Both load
+ * this one file so they track the same Light/Dark mode choice through the same tokens, rather
+ * than each carrying its own independently-drifting dark mode.
+ *
+ * The variables mirror sample/templates/base.html's :root block exactly. Light mode needs no
+ * overrides at all -- swagger-ui-dist's own stylesheet is light-themed already and matches this
+ * site's light mode -- so everything below is scoped to [data-bs-theme="dark"].
+ */
+:root {
+    --bg-color: #0a0f1d;
+    --bg-card: rgba(15, 23, 42, 0.75);
+    --border-card: rgba(255, 255, 255, 0.09);
+    --text-color: #f8fafc;
+    --text-muted: #94a3b8;
+    --brand-primary: #0ea5e9;
+    --brand-secondary: #0d9488;
+}
+
+[data-bs-theme="light"] {
+    --bg-color: #f8fafc;
+    --bg-card: rgba(255, 255, 255, 0.90);
+    --border-card: rgba(0, 0, 0, 0.08);
+    --text-color: #0f172a;
+    --text-muted: #475569;
+    --brand-primary: #0284c7;
+    --brand-secondary: #0f766e;
+}
+
+[data-bs-theme="dark"] .swagger-ui {
+    --swg-panel: #141c30;
+    --swg-border: rgba(255, 255, 255, 0.12);
+}
+
+/* Root, headings, description text and the topbar's title */
+[data-bs-theme="dark"] .swagger-ui,
+[data-bs-theme="dark"] .swagger-ui .info .title,
+[data-bs-theme="dark"] .swagger-ui h1,
+[data-bs-theme="dark"] .swagger-ui h2,
+[data-bs-theme="dark"] .swagger-ui h3,
+[data-bs-theme="dark"] .swagger-ui h4,
+[data-bs-theme="dark"] .swagger-ui h5,
+[data-bs-theme="dark"] .swagger-ui label,
+[data-bs-theme="dark"] .swagger-ui .opblock-tag,
+[data-bs-theme="dark"] .swagger-ui .opblock .opblock-summary-description,
+[data-bs-theme="dark"] .swagger-ui .opblock-summary-path,
+[data-bs-theme="dark"] .swagger-ui .parameter__name,
+[data-bs-theme="dark"] .swagger-ui table thead tr td,
+[data-bs-theme="dark"] .swagger-ui table thead tr th,
+[data-bs-theme="dark"] .swagger-ui .response-col_description,
+[data-bs-theme="dark"] .swagger-ui .responses-inner h4,
+[data-bs-theme="dark"] .swagger-ui .renderedMarkdown p,
+[data-bs-theme="dark"] .swagger-ui .model-title,
+[data-bs-theme="dark"] .swagger-ui .model,
+[data-bs-theme="dark"] .swagger-ui .model .property,
+[data-bs-theme="dark"] .swagger-ui section.models h4 {
+    color: var(--text-color) !important;
+}
+
+/* Secondary / muted text: base URL, parameter types, deprecation notices */
+[data-bs-theme="dark"] .swagger-ui .info .base-url,
+[data-bs-theme="dark"] .swagger-ui .opblock-description-wrapper p,
+[data-bs-theme="dark"] .swagger-ui .opblock-external-docs-wrapper p,
+[data-bs-theme="dark"] .swagger-ui .parameter__type,
+[data-bs-theme="dark"] .swagger-ui .parameter__deprecated,
+[data-bs-theme="dark"] .swagger-ui .prop-type,
+[data-bs-theme="dark"] .swagger-ui .prop-format {
+    color: var(--text-muted) !important;
+}
+
+/* Panels: the scheme/auth bar, tag sections, each endpoint block, the schema accordion */
+[data-bs-theme="dark"] .swagger-ui .scheme-container,
+[data-bs-theme="dark"] .swagger-ui .opblock-tag,
+[data-bs-theme="dark"] .swagger-ui .opblock,
+[data-bs-theme="dark"] .swagger-ui .opblock .opblock-section-header,
+[data-bs-theme="dark"] .swagger-ui section.models,
+[data-bs-theme="dark"] .swagger-ui section.models .model-container,
+[data-bs-theme="dark"] .swagger-ui .responses-inner,
+[data-bs-theme="dark"] .swagger-ui table tbody tr td,
+[data-bs-theme="dark"] .swagger-ui .tab {
+    background: var(--swg-panel) !important;
+    border-color: var(--swg-border) !important;
+}
+
+[data-bs-theme="dark"] .swagger-ui .opblock-body pre.microlight {
+    background: #0a0f1d !important;
+}
+
+/* Form controls: the "Try it out" inputs, the server/parameter selects */
+[data-bs-theme="dark"] .swagger-ui select,
+[data-bs-theme="dark"] .swagger-ui input[type=text],
+[data-bs-theme="dark"] .swagger-ui input[type=password],
+[data-bs-theme="dark"] .swagger-ui input[type=search],
+[data-bs-theme="dark"] .swagger-ui input[type=email],
+[data-bs-theme="dark"] .swagger-ui input[type=file],
+[data-bs-theme="dark"] .swagger-ui textarea {
+    background: var(--swg-panel);
+    color: var(--text-color);
+    border: 1px solid var(--swg-border);
+}
+
+[data-bs-theme="dark"] .swagger-ui .btn {
+    color: var(--text-color);
+    border-color: var(--swg-border);
+}
+
+[data-bs-theme="dark"] .swagger-ui .tab li button.tablinks {
+    color: var(--text-muted);
+}
+
+[data-bs-theme="dark"] .swagger-ui .tab li.active button.tablinks {
+    color: var(--text-color);
+}
+
+/* Links and the brand-colored "Execute" / authorize buttons */
+[data-bs-theme="dark"] .swagger-ui a.nostyle,
+[data-bs-theme="dark"] .swagger-ui .opblock-summary-path__deprecated,
+[data-bs-theme="dark"] .swagger-ui .info a {
+    color: var(--brand-primary);
+}
+
+/* Icons are drawn as inline SVG with a dark fill baked in -- invert so they read on a dark panel */
+[data-bs-theme="dark"] .swagger-ui .opblock-summary-control svg,
+[data-bs-theme="dark"] .swagger-ui .model-toggle::after,
+[data-bs-theme="dark"] .swagger-ui .copy-to-clipboard svg,
+[data-bs-theme="dark"] .swagger-ui table .model-toggle::after {
+    filter: invert(0.85);
+}
+
+[data-bs-theme="dark"] .swagger-ui .copy-to-clipboard {
+    background: var(--swg-panel);
+}

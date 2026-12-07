@@ -1,10 +1,14 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="row g-4 mb-5">
+<div class="row g-4 mb-4">
     <div class="col-md-12">
         <div class="card p-4">
-            <h1 class="display-6 fw-bold mb-2"><span class="text-gradient">Peptide Analytics & Anomalies</span></h1>
-            <p class="text-muted mb-0">Explore physical-chemical properties, structural distributions, sequence embeddings, and anomalies detected using unsupervised learning on the final master dataset.</p>
+            <h1 class="display-6 fw-bold mb-2"><span class="text-gradient">Explore Peptide Space</span></h1>
+            <p class="text-muted mb-0">
+                Interactive Plotly visualizations of the sAMPle UMAP embedding space (with custom peptide overlay),
+                physicochemical distributions, amino acid composition, target-organism coverage, and Isolation Forest anomalies.
+                Every plot can be zoomed, hovered, and exported as <strong>PNG</strong>, <strong>SVG</strong>, or <strong>PDF</strong>.
+            </p>
         </div>
     </div>
 </div>
@@ -12,124 +16,303 @@
 <!-- Navigation tabs for Analytics sections -->
 <ul class="nav nav-pills mb-4 gap-2" id="analyticsTabs" role="tablist">
     <li class="nav-item" role="presentation">
-        <button class="nav-link active btn-gradient px-4 py-2" id="eda-tab" data-bs-toggle="tab" data-bs-target="#eda-panel" type="button" role="tab">Exploratory Data Analysis</button>
+        <button class="nav-link active btn-gradient px-4 py-2" id="umap-tab" data-bs-toggle="tab" data-bs-target="#umap-panel" type="button" role="tab">Interactive UMAP Explorer</button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link btn btn-outline-secondary px-4 py-2" id="eda-tab" data-bs-toggle="tab" data-bs-target="#eda-panel" type="button" role="tab">Exploratory Data Analysis</button>
     </li>
     <li class="nav-item" role="presentation">
         <button class="nav-link btn btn-outline-secondary px-4 py-2" id="anomaly-tab" data-bs-toggle="tab" data-bs-target="#anomaly-panel" type="button" role="tab">Unsupervised Anomalies</button>
     </li>
 </ul>
 
+{% macro export_buttons(plot_id, filename) %}
+<div class="btn-group btn-group-sm" role="group" aria-label="Export plot">
+    <button type="button" class="btn btn-outline-secondary py-0 px-2" data-export-plot="{{ plot_id }}" data-format="png" data-filename="{{ filename }}">PNG</button>
+    <button type="button" class="btn btn-outline-secondary py-0 px-2" data-export-plot="{{ plot_id }}" data-format="svg" data-filename="{{ filename }}">SVG</button>
+    <button type="button" class="btn btn-outline-secondary py-0 px-2" data-export-plot="{{ plot_id }}" data-format="pdf" data-filename="{{ filename }}">PDF</button>
+</div>
+{% endmacro %}
+
 <div class="tab-content" id="analyticsTabsContent">
-    
-    <!-- Tab 1: Exploratory Data Analysis -->
-    <div class="tab-pane fade show active" id="eda-panel" role="tabpanel">
-        
+
+    <!-- Tab 0: Interactive Plotly.js UMAP Explorer -->
+    <div class="tab-pane fade show active" id="umap-panel" role="tabpanel">
+        <div class="card p-4 mb-4">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+                <div>
+                    <h2 class="h5 fw-bold mb-1">Interactive Peptide UMAP Landscape</h2>
+                    <p class="text-muted small mb-0">
+                        Color curated peptides by activity category or quantitative activity potency across
+                        organisms, assay metrics, and units. <strong>Click any point</strong> to inspect it and open its entry page.
+                    </p>
+                </div>
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <span id="umapStatusBadge" class="badge bg-secondary-subtle text-secondary-emphasis border py-2 px-3">
+                        Loading UMAP...
+                    </span>
+                    {{ export_buttons("umapPlot", "sample_umap_explorer") }}
+                </div>
+            </div>
+
+            {% if umap_filters and umap_filters.available %}
+            <form id="umapControlForm" class="row g-3 align-items-end mb-3">
+                <div class="col-md-3">
+                    <label for="umapColorBy" class="form-label small text-muted text-uppercase fw-bold">Color Peptides By</label>
+                    <select id="umapColorBy" name="color_by" class="form-select form-select-sm">
+                        <option value="activity_group" selected>Activity Type (Group)</option>
+                        <option value="activity_value">Activity Value (Continuous)</option>
+                    </select>
+                </div>
+
+                <div class="col-md-3">
+                    <label for="umapActivityGroup" class="form-label small text-muted text-uppercase fw-bold">Activity Type Filter</label>
+                    <select id="umapActivityGroup" name="activity_group" class="form-select form-select-sm">
+                        <option value="">All activity types</option>
+                        {% for g in umap_filters.activity_groups %}
+                        <option value="{{ g.value }}">{{ g.value|capitalize }} ({{ "{:,}".format(g.count) }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="col-md-3">
+                    <label for="umapOrganism" class="form-label small text-muted text-uppercase fw-bold">Target Organism / Cell</label>
+                    <input id="umapOrganism" name="target_organism" list="umapOrganismList"
+                           class="form-control form-control-sm"
+                           placeholder="Any organism (e.g. Escherichia coli)">
+                    <datalist id="umapOrganismList">
+                        {% for org in umap_filters.top_organisms %}
+                        <option value="{{ org.value }}">{{ org.value }} ({{ "{:,}".format(org.count) }})</option>
+                        {% endfor %}
+                    </datalist>
+                </div>
+
+                <div class="col-md-3">
+                    <label for="umapMetric" class="form-label small text-muted text-uppercase fw-bold">Metric</label>
+                    <select id="umapMetric" name="activity_type" class="form-select form-select-sm">
+                        <option value="">All metrics</option>
+                        {% for m in umap_filters.metrics %}
+                        <option value="{{ m.value }}">{{ m.value }} ({{ "{:,}".format(m.count) }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="col-md-3">
+                    <label for="umapUnit" class="form-label small text-muted text-uppercase fw-bold">Unit</label>
+                    <select id="umapUnit" name="unit" class="form-select form-select-sm">
+                        <option value="">All units</option>
+                        {% for u in umap_filters.units %}
+                        <option value="{{ u.value }}">{{ u.value }} ({{ "{:,}".format(u.count) }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="col-md-3" id="umapScaleCol" style="display: none;">
+                    <label for="umapValueScale" class="form-label small text-muted text-uppercase fw-bold">Value Scale</label>
+                    <select id="umapValueScale" name="value_scale" class="form-select form-select-sm">
+                        <option value="potency" selected>Molar Potency (&minus;log10[M])</option>
+                        <option value="log10">log10(Reported Value)</option>
+                        <option value="linear">Linear Reported Value</option>
+                    </select>
+                </div>
+
+                <div class="col-md-3">
+                    <div class="form-check form-switch mb-1">
+                        <input class="form-check-input" type="checkbox" id="umapShowBg" checked>
+                        <label class="form-check-label small" for="umapShowBg">Show background peptides</label>
+                    </div>
+                </div>
+
+                <div class="col-md-3 ms-auto d-flex gap-2">
+                    <button type="submit" class="btn btn-gradient btn-sm flex-grow-1" id="umapApplyBtn">Update Plot</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="umapResetBtn">Reset</button>
+                </div>
+            </form>
+
+            <div id="umapWarning" class="alert alert-warning py-2 small d-none mb-3"></div>
+            <div id="umapError" class="alert alert-danger py-2 small d-none mb-3"></div>
+
+            <!-- Upload / Paste User Peptides onto the Same UMAP Projection -->
+            <div class="border rounded p-3 mb-3 bg-body-tertiary">
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div>
+                        <span class="fw-bold small text-uppercase text-primary">Overlay Your Peptides on This UMAP</span>
+                        <span class="small text-muted ms-2">Paste sequences or upload a FASTA/text file (up to 50 peptides) to see where they land in sAMPle's ESM-2 peptide space.</span>
+                    </div>
+                    <button class="btn btn-outline-primary btn-sm" type="button" data-bs-toggle="collapse"
+                            data-bs-target="#umapUserOverlayCollapse" aria-expanded="false" aria-controls="umapUserOverlayCollapse">
+                        Upload / Project Peptides
+                    </button>
+                </div>
+
+                <div class="collapse mt-3" id="umapUserOverlayCollapse">
+                    <form id="umapProjectForm" class="row g-3" enctype="multipart/form-data">
+                        <div class="col-md-7">
+                            <label for="umapUserSequences" class="form-label small text-muted text-uppercase fw-bold">
+                                Paste FASTA or Plain Sequences (one per line)
+                            </label>
+                            <textarea id="umapUserSequences" name="sequences" rows="4"
+                                      class="form-control form-control-sm font-monospace"
+                                      placeholder=">Candidate_1&#10;GIGKFLHSAKKFGKAFVGEIMNS&#10;>Candidate_2&#10;ILPWKWPWWPWRR"></textarea>
+                        </div>
+                        <div class="col-md-5 d-flex flex-column justify-content-between gap-2">
+                            <div>
+                                <label for="umapUserFile" class="form-label small text-muted text-uppercase fw-bold">
+                                    Or Upload FASTA / Text File
+                                </label>
+                                <input id="umapUserFile" name="fasta_file" type="file"
+                                       class="form-control form-control-sm" accept=".fasta,.fa,.faa,.txt,.seq">
+                                <div class="form-text">Up to 50 canonical sequences (length 2&ndash;500 aa). Projected via ESM-2 kNN barycentric interpolation.</div>
+                            </div>
+                            <div class="d-flex gap-2 flex-wrap">
+                                <button type="submit" class="btn btn-gradient btn-sm" id="umapProjectBtn">
+                                    Project onto UMAP
+                                </button>
+                                <button type="button" class="btn btn-outline-primary btn-sm" id="umapExampleBtn">
+                                    Load Examples
+                                </button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm d-none" id="umapClearOverlayBtn">
+                                    Clear Overlay
+                                </button>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="umapProjectStatus" class="small mt-2 d-none"></div>
+                    <div id="umapProjectTableWrap" class="table-responsive mt-3 d-none">
+                        <table class="table table-sm table-hover align-middle mb-0 small">
+                            <thead>
+                                <tr class="text-muted">
+                                    <th>Your Peptide</th>
+                                    <th>Sequence</th>
+                                    <th>UMAP (x, y)</th>
+                                    <th>Nearest sAMPle Neighbor</th>
+                                    <th>Similarity</th>
+                                    <th>Neighbor Activity</th>
+                                </tr>
+                            </thead>
+                            <tbody id="umapProjectTableBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div id="umapPlotWrapper" class="position-relative border rounded overflow-hidden" style="min-height: 620px;">
+                <div id="umapPlot" style="width: 100%; height: 620px;"></div>
+
+                <!-- Floating click tooltip card with direct link to the clicked sAMPle entry -->
+                <div id="umapClickTooltip"
+                     class="card shadow-lg position-absolute d-none"
+                     style="z-index: 20; width: 310px; max-width: calc(100% - 24px); pointer-events: auto;">
+                    <div class="card-body p-3">
+                        <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                            <div>
+                                <div class="font-monospace fw-bold text-primary" id="umapTipId"></div>
+                                <div class="small fw-semibold" id="umapTipName"></div>
+                            </div>
+                            <button type="button" class="btn-close btn-sm" id="umapTipClose" aria-label="Close"></button>
+                        </div>
+                        <div class="small text-muted mb-2" id="umapTipGroups"></div>
+                        <div class="small font-monospace bg-body-tertiary rounded px-2 py-1 mb-2 text-truncate" id="umapTipSeq"></div>
+                        <div class="small mb-2 d-none" id="umapTipValue"></div>
+                        <div class="d-grid">
+                            <a id="umapTipLink" href="#" target="_blank" rel="noopener noreferrer"
+                               class="btn btn-gradient btn-sm">
+                                Open Entry Page &#8599;
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% else %}
+            <div class="alert alert-secondary mb-0">
+                UMAP coordinates (<code>umap_embedding.csv</code>) are not present in this checkout.
+                Run the paper report / UMAP generation step to enable the interactive UMAP explorer.
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Tab 1: Exploratory Data Analysis (all interactive Plotly.js charts) -->
+    <div class="tab-pane fade" id="eda-panel" role="tabpanel">
+        <div id="edaError" class="alert alert-danger py-2 small d-none mb-3"></div>
+
         <!-- Row 1: Sequence properties distributions -->
         <div class="row g-4 mb-4">
             <div class="col-lg-6">
                 <div class="card p-4 h-100">
-                    <h3 class="h5 fw-bold mb-3">Sequence Length Distribution</h3>
-                    {% if eda_images.length_dist %}
-                        <img src="/static/img/eda/sequence_length_dist.png" class="img-fluid rounded border border-secondary border-opacity-25" alt="Sequence Length Distribution">
-                    {% else %}
-                        <div class="d-flex align-items-center justify-content-center bg-body-tertiary rounded border border-dashed text-muted" style="min-height: 250px;">
-                            <p class="mb-0">Length distribution plot not found. Run step 48 (`make step_48_exploratory_data_analysis`) to generate it.</p>
-                        </div>
-                    {% endif %}
-                    <p class="text-muted small mt-3 mb-0">Shows the distribution of sequence length (in amino acid residues) for Active (AMP) vs. Decoy peptides.</p>
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <h3 class="h5 fw-bold mb-0">Sequence Length Distribution</h3>
+                        {{ export_buttons("edaLengthPlot", "sample_sequence_length_dist") }}
+                    </div>
+                    <div id="edaLengthPlot" style="width: 100%; height: 340px;"></div>
+                    <p class="text-muted small mt-2 mb-0">Distribution of sequence length (amino acid residues) comparing Curated AMPs against matched Decoy sequences.</p>
                 </div>
             </div>
             <div class="col-lg-6">
                 <div class="card p-4 h-100">
-                    <h3 class="h5 fw-bold mb-3">Net Charge Distribution</h3>
-                    {% if eda_images.charge_dist %}
-                        <img src="/static/img/eda/net_charge_dist.png" class="img-fluid rounded border border-secondary border-opacity-25" alt="Net Charge Distribution">
-                    {% else %}
-                        <div class="d-flex align-items-center justify-content-center bg-body-tertiary rounded border border-dashed text-muted" style="min-height: 250px;">
-                            <p class="mb-0">Net charge distribution plot not found. Run step 48 (`make step_48_exploratory_data_analysis`) to generate it.</p>
-                        </div>
-                    {% endif %}
-                    <p class="text-muted small mt-3 mb-0">Compares estimated net charge at pH 7.0. Active antimicrobial peptides usually exhibit a positive/cationic charge density.</p>
-                </div>
-            </div>
-        </div>
-        
-        <!-- Row 2: Residue frequencies -->
-        <div class="row g-4 mb-4">
-            <div class="col-md-12">
-                <div class="card p-4">
-                    <h3 class="h5 fw-bold mb-3">Amino Acid Residue Composition</h3>
-                    {% if eda_images.residue_composition %}
-                        <img src="/static/img/eda/residue_composition.png" class="img-fluid rounded border border-secondary border-opacity-25" alt="Residue Composition">
-                    {% else %}
-                        <div class="d-flex align-items-center justify-content-center bg-body-tertiary rounded border border-dashed text-muted" style="min-height: 250px;">
-                            <p class="mb-0">Residue composition plot not found. Run step 48 (`make step_48_exploratory_data_analysis`) to generate it.</p>
-                        </div>
-                    {% endif %}
-                    <p class="text-muted small mt-3 mb-0">Percentage frequency of the 20 standard amino acids. Cationic residues (Lysine, Arginine) and hydrophobic residues (Leucine, Alanine) are typically enriched in active AMPs.</p>
-                </div>
-            </div>
-        </div>
-        
-        <!-- Row 3: UMAPs -->
-        <div class="row g-4">
-            <div class="col-lg-6">
-                <div class="card p-4 h-100">
-                    <h3 class="h5 fw-bold mb-3">UMAP: Morgan Fingerprints (Chemical Structure)</h3>
-                    {% if eda_images.umap_morgan %}
-                        <img src="/static/img/eda/umap_morgan.png" class="img-fluid rounded border border-secondary border-opacity-25" alt="UMAP Morgan Fingerprints">
-                    {% else %}
-                        <div class="d-flex align-items-center justify-content-center bg-body-tertiary rounded border border-dashed text-muted" style="min-height: 250px;">
-                            <p class="mb-0">Morgan UMAP plot not found. Run step 48 (`make step_48_exploratory_data_analysis`) to generate it.</p>
-                        </div>
-                    {% endif %}
-                    <p class="text-muted small mt-3 mb-0">UMAP dimensionality reduction based on 1024-bit Morgan Fingerprints (RDKit). This maps peptides according to exact 2D chemical bonding structures.</p>
-                </div>
-            </div>
-            <div class="col-lg-6">
-                <div class="card p-4 h-100">
-                    <h3 class="h5 fw-bold mb-3">UMAP: Peptide Embeddings (ESM-2 Language Model)</h3>
-                    {% if eda_images.umap_esm2 %}
-                        <img src="/static/img/eda/umap_esm2.png" class="img-fluid rounded border border-secondary border-opacity-25" alt="UMAP ESM-2 Embeddings">
-                    {% else %}
-                        <div class="d-flex align-items-center justify-content-center bg-body-tertiary rounded border border-dashed text-muted" style="min-height: 250px;">
-                            <p class="mb-0">ESM-2 UMAP plot not found. Run step 48 (`make step_48_exploratory_data_analysis`) to generate it.</p>
-                        </div>
-                    {% endif %}
-                    <p class="text-muted small mt-3 mb-0">UMAP dimensionality reduction based on contextual embeddings generated by the pre-trained ESM-2 language model. Projects semantic/biophysical evolutionary relationships.</p>
-                </div>
-            </div>
-            <div class="col-lg-12">
-                <div class="card p-4 h-100">
-                    <h3 class="h5 fw-bold mb-3">Target-Organism Distribution</h3>
-                    {% if eda_images.target_organism_dist %}
-                        <img src="/static/img/eda/target_organism_dist.png" class="img-fluid rounded border border-secondary border-opacity-25" alt="Target Organism Distribution">
-                    {% else %}
-                        <div class="d-flex align-items-center justify-content-center bg-body-tertiary rounded border border-dashed text-muted" style="min-height: 250px;">
-                            <p class="mb-0">Target-organism distribution plot not found. Run step 48 (`make step_48_exploratory_data_analysis`) to generate it.</p>
-                        </div>
-                    {% endif %}
-                    <p class="text-muted small mt-3 mb-0">The 20 organisms measured against most often across every activity in the release -- source-database and SAMPLE-extracted measurements combined, from <code>activities.csv</code>'s <code>target_organism</code> field.</p>
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <h3 class="h5 fw-bold mb-0">Net Charge Distribution</h3>
+                        {{ export_buttons("edaChargePlot", "sample_net_charge_dist") }}
+                    </div>
+                    <div id="edaChargePlot" style="width: 100%; height: 340px;"></div>
+                    <p class="text-muted small mt-2 mb-0">Estimated net charge at pH 7.0. Curated antimicrobial peptides show characteristic cationic enrichment.</p>
                 </div>
             </div>
         </div>
 
+        <!-- Row 2: Residue frequencies -->
+        <div class="row g-4 mb-4">
+            <div class="col-md-12">
+                <div class="card p-4">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <h3 class="h5 fw-bold mb-0">Amino Acid Residue Composition</h3>
+                        {{ export_buttons("edaAaPlot", "sample_aa_composition") }}
+                    </div>
+                    <div id="edaAaPlot" style="width: 100%; height: 360px;"></div>
+                    <p class="text-muted small mt-2 mb-0">Percentage frequency of the 20 standard amino acids across Curated AMPs vs. Decoys.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Row 3: Target organisms & Physicochemical space -->
+        <div class="row g-4">
+            <div class="col-lg-6">
+                <div class="card p-4 h-100">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <h3 class="h5 fw-bold mb-0">Top 20 Target Organisms</h3>
+                        {{ export_buttons("edaOrgPlot", "sample_top_target_organisms") }}
+                    </div>
+                    <div id="edaOrgPlot" style="width: 100%; height: 480px;"></div>
+                    <p class="text-muted small mt-2 mb-0">Most frequently measured biological targets across all curated activity records. Click any bar to explore that target.</p>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="card p-4 h-100">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <h3 class="h5 fw-bold mb-0">Physicochemical Space (MW vs. LogP)</h3>
+                        {{ export_buttons("edaPhysChemPlot", "sample_mw_vs_logp") }}
+                    </div>
+                    <div id="edaPhysChemPlot" style="width: 100%; height: 480px;"></div>
+                    <p class="text-muted small mt-2 mb-0">Interactive projection of Molecular Weight (Da) vs. RDKit LogP across curated peptides and decoys. Click any curated point to open its entry.</p>
+                </div>
+            </div>
+        </div>
     </div>
-    
+
     <!-- Tab 2: Anomaly Detection -->
     <div class="tab-pane fade" id="anomaly-panel" role="tabpanel">
         <div class="row g-4">
-            
+
             {% if anomaly_report %}
             <!-- Summary stats -->
             <div class="col-md-4">
                 <div class="card p-4 h-100 d-flex flex-column justify-content-between">
                     <div>
                         <h3 class="h5 fw-bold mb-3">Anomaly Detection Profile</h3>
-                        <p class="text-muted small">Outliers identified using an unsupervised <strong>Isolation Forest</strong> trained on all molecular descriptors and amino acid frequency embeddings.</p>
-                        
+                        <p class="text-muted small">Outliers identified using an unsupervised <strong>Isolation Forest</strong> trained on molecular descriptors, amino acid composition, and ESM-2 embeddings.</p>
+
                         <hr class="border-secondary border-opacity-25 my-3">
-                        
+
                         <div class="mb-2 d-flex justify-content-between">
                             <span class="text-muted">Total Sequences:</span>
                             <span class="fw-bold">{{ anomaly_report.total_records }}</span>
@@ -145,7 +328,7 @@
                             </span>
                         </div>
                     </div>
-                    
+
                     <div class="card bg-danger-subtle border border-danger p-3 text-center mt-4">
                         <span class="text-uppercase text-danger fw-bold small">Anomalies Detected</span>
                         <h3 class="display-6 fw-bold text-danger mt-1 mb-0">{{ anomaly_report.num_anomalies }}</h3>
@@ -153,51 +336,40 @@
                     </div>
                 </div>
             </div>
-            
-            <!-- Comparison table -->
+
+            <!-- Interactive Anomaly Charts -->
             <div class="col-md-8">
                 <div class="card p-4 h-100">
-                    <h3 class="h5 fw-bold mb-3">Feature Averages: Normal vs Anomalous</h3>
-                    <p class="text-muted small mb-4">Comparison of property means showing how anomalies deviate from regular peptides.</p>
-                    
-                    <div class="table-responsive">
-                        <table class="table table-hover align-middle">
-                            <thead>
-                                <tr>
-                                    <th>Molecular Feature</th>
-                                    <th>Normal Peptides (Inliers)</th>
-                                    <th>Anomalous Peptides (Outliers)</th>
-                                    <th>Difference</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for feat, stats in anomaly_report.summary_features.items() %}
-                                <tr>
-                                    <td><strong class="text-capitalize">{{ feat|replace('_', ' ') }}</strong></td>
-                                    <td>{{ "%.2f"|format(stats.inliers_mean) }}</td>
-                                    <td class="text-danger">{{ "%.2f"|format(stats.anomalies_mean) }}</td>
-                                    <td class="fw-bold">
-                                        {% set diff = stats.anomalies_mean - stats.inliers_mean %}
-                                        {% if diff > 0 %}+{% endif %}{{ "%.2f"|format(diff) }}
-                                    </td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <h3 class="h5 fw-bold mb-0">Feature Averages: Normal vs. Anomalous</h3>
+                        {{ export_buttons("anomFeaturePlot", "sample_anomaly_features") }}
                     </div>
-                    
+                    <div id="anomFeaturePlot" style="width: 100%; height: 300px;"
+                         data-features='{{ anomaly_report.summary_features | tojson }}'></div>
+
                     <div class="alert alert-warning border-warning bg-warning-subtle text-warning-emphasis p-3 rounded mt-3 mb-0 small">
-                        <strong>Pipeline Action:</strong> Anomalies represent outliers with atypical lengths, charges, or molecular weights. They can be dynamically filtered out before ML model training and validation using the <code>--filter-anomalies</code> flag in the <code>train-ml</code> and <code>validate-ml</code> routines.
+                        <strong>Advisory Flag:</strong> Anomalies denote compositional/embedding outliers and are flagged rather than dropped. Use <code>--filter-anomalies</code> during model training when desired.
                     </div>
                 </div>
             </div>
-            
+
+            <div class="col-md-12">
+                <div class="card p-4">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <h3 class="h5 fw-bold mb-0">Isolation Forest Anomaly Score Distribution</h3>
+                        {{ export_buttons("anomScorePlot", "sample_anomaly_scores") }}
+                    </div>
+                    <div id="anomScorePlot" style="width: 100%; height: 320px;"></div>
+                    <p class="text-muted small mt-2 mb-0">Scores below 0 mark distributional outliers detected by the Isolation Forest across the release.</p>
+                </div>
+            </div>
+
             <!-- Top anomalies listing -->
             <div class="col-md-12">
                 <div class="card p-4">
                     <h3 class="h5 fw-bold mb-3">Top Detected Anomalous Peptides</h3>
                     <p class="text-muted small mb-4">Peptides with the lowest anomaly scores, representing the most severe outliers in the database.</p>
-                    
+
                     <div class="table-responsive">
                         <table class="table table-striped table-hover align-middle">
                             <thead>
@@ -238,36 +410,827 @@
                     </div>
                 </div>
             </div>
-            
+
             {% else %}
             <div class="col-md-12">
                 <div class="card text-center py-5 text-muted border border-secondary border-dashed rounded bg-body-tertiary">
-                    <p class="mb-0">Anomaly detection report not found. Please run <code>make step_43_anomaly_detection</code> or execute <code>sample-cli anomaly-detection</code> first.</p>
+                    <p class="mb-0">Anomaly detection report not found. Please run <code>make step_45_anomaly_detection</code> or execute <code>sample-cli anomaly-detection</code> first.</p>
                 </div>
             </div>
             {% endif %}
-            
+
         </div>
     </div>
 </div>
 
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" charset="utf-8"></script>
+
 <script>
-    // Keep tab navigation styling clean
-    document.addEventListener("DOMContentLoaded", () => {
-        const triggerTabList = document.querySelectorAll('#analyticsTabs button');
-        triggerTabList.forEach(triggerEl => {
-            triggerEl.addEventListener('click', event => {
-                event.preventDefault();
-                // Reset other buttons class
-                triggerTabList.forEach(btn => {
-                    btn.classList.remove('btn-gradient');
-                    btn.classList.add('btn-outline-secondary');
-                });
-                // Add class to active
-                triggerEl.classList.remove('btn-outline-secondary');
-                triggerEl.classList.add('btn-gradient');
+document.addEventListener("DOMContentLoaded", () => {
+    function isDarkTheme() {
+        return document.documentElement.getAttribute("data-bs-theme") === "dark";
+    }
+
+    function themeColors() {
+        const dark = isDarkTheme();
+        return {
+            dark,
+            fg: dark ? "#e2e8f0" : "#0f172a",
+            grid: dark ? "rgba(148,163,184,0.16)" : "rgba(15,23,42,0.08)",
+            bgPts: dark ? "rgba(148,163,184,0.18)" : "rgba(100,116,139,0.22)",
+        };
+    }
+
+    function baseLayout(overrides) {
+        const c = themeColors();
+        return Object.assign({
+            paper_bgcolor: "rgba(0,0,0,0)",
+            plot_bgcolor: "rgba(0,0,0,0)",
+            font: { family: "Outfit, sans-serif", color: c.fg },
+            margin: { l: 54, r: 22, t: 28, b: 50 },
+            hovermode: "closest",
+            legend: { orientation: "h", yanchor: "bottom", y: 1.02, xanchor: "right", x: 1, font: { color: c.fg, size: 12 } },
+            xaxis: { gridcolor: c.grid, zeroline: false },
+            yaxis: { gridcolor: c.grid, zeroline: false },
+        }, overrides || {});
+    }
+
+    const PLOT_CONFIG = {
+        responsive: true,
+        displaylogo: false,
+        modeBarButtonsToRemove: ["lasso2d", "select2d"],
+    };
+
+    // Export any Plotly chart as PNG, SVG, or PDF (via jsPDF for reliable WebGL + SVG support).
+    async function exportPlot(plotId, fmt, filename) {
+        const el = document.getElementById(plotId);
+        if (!el || !window.Plotly || !el.data) return;
+        const w = Math.max(el.clientWidth || 1000, 1000);
+        const h = Math.max(el.clientHeight || 560, 560);
+        if (fmt === "png" || fmt === "svg") {
+            await Plotly.downloadImage(el, {
+                format: fmt,
+                filename,
+                width: w,
+                height: h,
+                scale: fmt === "png" ? 2 : 1,
             });
+            return;
+        }
+        if (fmt === "pdf") {
+            const imgData = await Plotly.toImage(el, { format: "png", width: w, height: h, scale: 2 });
+            if (window.jspdf && window.jspdf.jsPDF) {
+                const { jsPDF } = window.jspdf;
+                const doc = new jsPDF({ orientation: "landscape", unit: "px", format: [w, h] });
+                if (isDarkTheme()) {
+                    doc.setFillColor(10, 15, 29);
+                    doc.rect(0, 0, w, h, "F");
+                }
+                doc.addImage(imgData, "PNG", 0, 0, w, h);
+                doc.save(`${filename}.pdf`);
+            } else {
+                await Plotly.downloadImage(el, { format: "png", filename, width: w, height: h, scale: 2 });
+            }
+        }
+    }
+
+    document.querySelectorAll("[data-export-plot]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            exportPlot(
+                btn.getAttribute("data-export-plot"),
+                btn.getAttribute("data-format"),
+                btn.getAttribute("data-filename") || "sample_plot"
+            );
         });
     });
+
+    // ------------------------------------------------------------------
+    // Tab navigation styling + lazy rendering per tab
+    // ------------------------------------------------------------------
+    let edaDataCache = null;
+    let edaRendered = false;
+    let anomRendered = false;
+
+    const triggerTabList = document.querySelectorAll('#analyticsTabs button');
+    triggerTabList.forEach(triggerEl => {
+        triggerEl.addEventListener('click', event => {
+            event.preventDefault();
+            triggerTabList.forEach(btn => {
+                btn.classList.remove('btn-gradient');
+                btn.classList.add('btn-outline-secondary');
+            });
+            triggerEl.classList.remove('btn-outline-secondary');
+            triggerEl.classList.add('btn-gradient');
+        });
+        triggerEl.addEventListener('shown.bs.tab', () => {
+            if (triggerEl.id === 'umap-tab') {
+                const plotEl = document.getElementById('umapPlot');
+                if (plotEl && window.Plotly && plotEl.data) Plotly.Plots.resize(plotEl);
+            } else if (triggerEl.id === 'eda-tab') {
+                if (!edaRendered) {
+                    loadEdaAndRender();
+                } else {
+                    ["edaLengthPlot", "edaChargePlot", "edaAaPlot", "edaOrgPlot", "edaPhysChemPlot"].forEach((id) => {
+                        const el = document.getElementById(id);
+                        if (el && el.data) Plotly.Plots.resize(el);
+                    });
+                }
+            } else if (triggerEl.id === 'anomaly-tab') {
+                if (!anomRendered) {
+                    renderAnomalyPlots();
+                } else {
+                    ["anomFeaturePlot", "anomScorePlot"].forEach((id) => {
+                        const el = document.getElementById(id);
+                        if (el && el.data) Plotly.Plots.resize(el);
+                    });
+                }
+            }
+        });
+    });
+
+    // ------------------------------------------------------------------
+    // 1. Interactive Plotly.js UMAP Explorer
+    // ------------------------------------------------------------------
+    const formEl = document.getElementById("umapControlForm");
+    const umapPlotEl = document.getElementById("umapPlot");
+    let lastUmapPayload = null;
+    let userProjectedPeptides = [];
+    let umapClickBound = false;
+
+    function initUmapExplorer() {
+        if (!formEl || !umapPlotEl) return;
+
+        const colorByEl = document.getElementById("umapColorBy");
+        const groupEl = document.getElementById("umapActivityGroup");
+        const orgEl = document.getElementById("umapOrganism");
+        const metricEl = document.getElementById("umapMetric");
+        const unitEl = document.getElementById("umapUnit");
+        const scaleCol = document.getElementById("umapScaleCol");
+        const scaleEl = document.getElementById("umapValueScale");
+        const showBgEl = document.getElementById("umapShowBg");
+        const applyBtn = document.getElementById("umapApplyBtn");
+        const resetBtn = document.getElementById("umapResetBtn");
+        const statusBadge = document.getElementById("umapStatusBadge");
+        const warnEl = document.getElementById("umapWarning");
+        const errEl = document.getElementById("umapError");
+
+        const wrapperEl = document.getElementById("umapPlotWrapper");
+        const tipEl = document.getElementById("umapClickTooltip");
+        const tipId = document.getElementById("umapTipId");
+        const tipName = document.getElementById("umapTipName");
+        const tipGroups = document.getElementById("umapTipGroups");
+        const tipSeq = document.getElementById("umapTipSeq");
+        const tipValue = document.getElementById("umapTipValue");
+        const tipLink = document.getElementById("umapTipLink");
+        const tipClose = document.getElementById("umapTipClose");
+
+        const GROUP_COLORS = {
+            "Antibacterial": "#0ea5e9",
+            "Anticancer": "#f43f5e",
+            "Antifungal": "#10b981",
+            "Antiviral": "#a855f7",
+            "Antiparasitic": "#f59e0b",
+            "Hemolytic": "#ef4444",
+            "Cytotoxic": "#ec4899",
+            "Insecticidal": "#84cc16",
+            "Other / Unannotated": "#64748b",
+        };
+        const FALLBACK_PALETTE = [
+            "#06b6d4", "#8b5cf6", "#eab308", "#14b8a6", "#f97316", "#6366f1", "#22c55e",
+        ];
+
+        function hideTooltip() { tipEl.classList.add("d-none"); }
+        tipClose.addEventListener("click", hideTooltip);
+
+        function syncControlVisibility() {
+            scaleCol.style.display = colorByEl.value === "activity_value" ? "" : "none";
+        }
+        colorByEl.addEventListener("change", () => {
+            syncControlVisibility();
+            loadAndRender();
+        });
+
+        function showPointTooltip(point, domEvent) {
+            const cd = point.customdata;
+            if (!cd || !cd[0]) return;
+            const [entryId, name, seq, groups, valueDetail, linkTarget] = cd;
+            tipId.textContent = entryId;
+            tipName.textContent = name || "";
+            tipName.style.display = name ? "" : "none";
+            tipGroups.textContent = groups ? `Activity: ${groups}` : "";
+            tipSeq.textContent = seq || "";
+            tipSeq.title = seq || "";
+            if (valueDetail) {
+                tipValue.textContent = valueDetail;
+                tipValue.classList.remove("d-none");
+            } else {
+                tipValue.classList.add("d-none");
+            }
+            const resolvedEntry = linkTarget || entryId;
+            tipLink.href = `/search/peptide/${encodeURIComponent(resolvedEntry)}`;
+            tipLink.textContent = linkTarget ? `Open Nearest (${resolvedEntry}) \u2197` : `Open ${resolvedEntry} \u2197`;
+
+            tipEl.classList.remove("d-none");
+            const rect = wrapperEl.getBoundingClientRect();
+            const rawX = domEvent ? (domEvent.clientX - rect.left + 14) : 24;
+            const rawY = domEvent ? (domEvent.clientY - rect.top + 14) : 24;
+            const tipW = tipEl.offsetWidth || 310;
+            const tipH = tipEl.offsetHeight || 190;
+            tipEl.style.left = `${Math.max(12, Math.min(rawX, rect.width - tipW - 12))}px`;
+            tipEl.style.top = `${Math.max(12, Math.min(rawY, rect.height - tipH - 12))}px`;
+        }
+
+        function renderUmapPayload(data) {
+            lastUmapPayload = data;
+            hideTooltip();
+            warnEl.classList.add("d-none");
+            errEl.classList.add("d-none");
+            if (data.unit_warning) {
+                warnEl.textContent = data.unit_warning;
+                warnEl.classList.remove("d-none");
+            }
+
+            const c = themeColors();
+            const plotlyTraces = [];
+
+            if (data.background && data.background.id && data.background.id.length) {
+                const bg = data.background;
+                const bgCustom = bg.id.map((id, i) => [id, bg.name[i], bg.seq[i], bg.groups[i], ""]);
+                plotlyTraces.push({
+                    type: "scattergl",
+                    mode: "markers",
+                    name: `Background (${bg.id.length.toLocaleString()})`,
+                    x: bg.x,
+                    y: bg.y,
+                    customdata: bgCustom,
+                    marker: { size: 3.5, color: c.bgPts },
+                    hovertemplate:
+                        "<b>%{customdata[0]}</b> %{customdata[1]}<br>" +
+                        "<span style='font-size:11px'>%{customdata[3]} · click to open</span><extra></extra>",
+                });
+            }
+
+            let titleText = "UMAP by Activity Type";
+            if (data.color_by === "activity_group") {
+                // Plotly draws traces in array order, so array order IS z-order. "Other /
+                // Unannotated" is the largest and least informative class, and left in its
+                // natural position it paints over the named activity classes a reader actually
+                // came to see. It is pushed first so it sits behind them. The palette index is
+                // taken from the ORIGINAL position so reordering cannot change any class colour.
+                const orderedTraces = (data.traces || [])
+                    .map((tr, idx) => ({ tr, idx }))
+                    .sort((a, b) => {
+                        const unannotated = (t) => /other|unannotated/i.test(t.label || "") ? 0 : 1;
+                        const diff = unannotated(a.tr) - unannotated(b.tr);
+                        return diff !== 0 ? diff : a.idx - b.idx;
+                    });
+                orderedTraces.forEach(({ tr, idx }) => {
+                    const color = GROUP_COLORS[tr.label] || FALLBACK_PALETTE[idx % FALLBACK_PALETTE.length];
+                    const custom = tr.id.map((id, i) => [id, tr.name[i], tr.seq[i], tr.groups[i], ""]);
+                    plotlyTraces.push({
+                        type: "scattergl",
+                        mode: "markers",
+                        name: `${tr.label} (${tr.count.toLocaleString()})`,
+                        x: tr.x,
+                        y: tr.y,
+                        customdata: custom,
+                        marker: { size: 4.5, opacity: 0.78, color },
+                        hovertemplate:
+                            "<b>%{customdata[0]}</b> %{customdata[1]}<br>" +
+                            "Activity: %{customdata[3]}<br>" +
+                            "<span style='font-size:11px'>Click point for entry link</span><extra></extra>",
+                    });
+                });
+                const filterBits = [groupEl.value, orgEl.value.trim(), metricEl.value, unitEl.value].filter(Boolean);
+                if (filterBits.length) titleText += ` — Filtered: ${filterBits.join(" · ")}`;
+            } else {
+                const pts = data.points || { id: [] };
+                const custom = pts.id.map((id, i) => {
+                    const rawStr = pts.raw[i] !== null && pts.raw[i] !== undefined
+                        ? `${pts.raw[i]}${pts.unit[i] ? " " + pts.unit[i] : ""}`
+                        : "";
+                    const metStr = pts.metric[i] ? `${pts.metric[i]} ` : "";
+                    const valLabel = data.value_scale === "potency"
+                        ? `Median ${metStr}Potency: ${pts.val[i]} (−log10[M])${rawStr ? " · " + rawStr : ""} (n=${pts.n[i]})`
+                        : `Median ${metStr}${rawStr || pts.val[i]} (n=${pts.n[i]})`;
+                    return [id, pts.name[i], pts.seq[i], pts.groups[i], valLabel];
+                });
+                plotlyTraces.push({
+                    type: "scattergl",
+                    mode: "markers",
+                    name: `Matched (${pts.id.length.toLocaleString()})`,
+                    x: pts.x,
+                    y: pts.y,
+                    customdata: custom,
+                    marker: {
+                        size: 6,
+                        opacity: 0.88,
+                        color: pts.val,
+                        colorscale: "Viridis",
+                        reversescale: data.value_scale !== "potency",
+                        showscale: true,
+                        colorbar: {
+                            title: { text: data.colorbar_title || "Value", side: "right" },
+                            thickness: 14,
+                            len: 0.85,
+                        },
+                    },
+                    hovertemplate:
+                        "<b>%{customdata[0]}</b> %{customdata[1]}<br>" +
+                        "%{customdata[4]}<br>" +
+                        "<span style='font-size:11px'>Click point for entry link</span><extra></extra>",
+                });
+                const filterBits = [groupEl.value, orgEl.value.trim(), metricEl.value, unitEl.value].filter(Boolean);
+                titleText = `UMAP by ${data.colorbar_title}` + (filterBits.length ? ` — ${filterBits.join(" · ")}` : "");
+            }
+
+            if (userProjectedPeptides.length) {
+                const userCustom = userProjectedPeptides.map((p) => {
+                    const matchNote = p.exact_match
+                        ? `Exact match in sAMPle (${p.nearest_entry_id})`
+                        : `Nearest: ${p.nearest_entry_id}${p.nearest_name ? " (" + p.nearest_name + ")" : ""} · cos=${p.nearest_similarity.toFixed(3)}`;
+                    return [
+                        p.name,
+                        "Your Uploaded Peptide",
+                        p.sequence,
+                        p.nearest_groups || "Unannotated",
+                        matchNote,
+                        p.nearest_entry_id,
+                    ];
+                });
+                plotlyTraces.push({
+                    type: "scatter",
+                    mode: "markers+text",
+                    name: `Your Peptides (${userProjectedPeptides.length})`,
+                    x: userProjectedPeptides.map((p) => p.x),
+                    y: userProjectedPeptides.map((p) => p.y),
+                    text: userProjectedPeptides.map((p) => p.name),
+                    textposition: "top center",
+                    textfont: { size: 11, color: c.dark ? "#fde047" : "#9f1239", family: "Outfit, sans-serif" },
+                    customdata: userCustom,
+                    marker: {
+                        symbol: "star",
+                        size: 15,
+                        color: "#f59e0b",
+                        line: { width: 1.8, color: c.dark ? "#ffffff" : "#0f172a" },
+                    },
+                    hovertemplate:
+                        "<b>★ %{customdata[0]}</b> (Your Peptide)<br>" +
+                        "%{customdata[4]}<br>" +
+                        "Neighbor Activity: %{customdata[3]}<br>" +
+                        "<span style='font-size:11px'>Click star to open nearest entry</span><extra></extra>",
+                });
+            }
+
+            const matched = (data.matched_count || 0).toLocaleString();
+            const bgCount = data.background_count ? ` · ${data.background_count.toLocaleString()} background` : "";
+            const userCount = userProjectedPeptides.length ? ` · ${userProjectedPeptides.length} uploaded` : "";
+            statusBadge.textContent = `${matched} peptides colored${bgCount}${userCount}`;
+
+            const layout = baseLayout({
+                title: { text: titleText, font: { size: 15, color: c.fg }, x: 0.01, xanchor: "left" },
+                margin: { l: 48, r: 24, t: 44, b: 50 },
+                dragmode: "pan",
+                xaxis: { title: "UMAP 1", gridcolor: c.grid, zeroline: false },
+                yaxis: { title: "UMAP 2", gridcolor: c.grid, zeroline: false },
+                legend: { orientation: "h", yanchor: "top", y: -0.14, xanchor: "left", x: 0, itemsizing: "constant", font: { color: c.fg, size: 12 } },
+            });
+
+            Plotly.react(umapPlotEl, plotlyTraces, layout, Object.assign({ scrollZoom: true }, PLOT_CONFIG)).then(() => {
+                if (!umapClickBound) {
+                    umapClickBound = true;
+                    umapPlotEl.on("plotly_click", (ev) => {
+                        if (ev && ev.points && ev.points.length) {
+                            showPointTooltip(ev.points[0], ev.event);
+                        }
+                    });
+                }
+            });
+        }
+
+        async function loadAndRender() {
+            if (!window.Plotly) {
+                errEl.textContent = "Plotly.js failed to load. Check network access to cdn.plot.ly.";
+                errEl.classList.remove("d-none");
+                return;
+            }
+            applyBtn.disabled = true;
+            statusBadge.textContent = "Loading UMAP points...";
+            errEl.classList.add("d-none");
+
+            const params = new URLSearchParams({
+                color_by: colorByEl.value,
+                activity_group: groupEl.value,
+                target_organism: orgEl.value.trim(),
+                activity_type: metricEl.value,
+                unit: unitEl.value,
+                value_scale: scaleEl.value,
+                show_background: showBgEl.checked ? "1" : "0",
+            });
+
+            try {
+                const resp = await fetch(`/analytics/umap/data?${params.toString()}`);
+                const data = await resp.json();
+                if (!resp.ok || !data.available) throw new Error(data.detail || "Could not load UMAP data.");
+                renderUmapPayload(data);
+            } catch (err) {
+                errEl.textContent = err.message || "Error loading UMAP data.";
+                errEl.classList.remove("d-none");
+                statusBadge.textContent = "Error";
+            } finally {
+                applyBtn.disabled = false;
+            }
+        }
+
+        window._rerenderUmap = () => { if (lastUmapPayload) renderUmapPayload(lastUmapPayload); };
+
+        formEl.addEventListener("submit", (e) => { e.preventDefault(); loadAndRender(); });
+        [groupEl, metricEl, unitEl, scaleEl, showBgEl].forEach((el) => el.addEventListener("change", loadAndRender));
+        resetBtn.addEventListener("click", () => {
+            colorByEl.value = "activity_group";
+            groupEl.value = "";
+            orgEl.value = "";
+            metricEl.value = "";
+            unitEl.value = "";
+            scaleEl.value = "potency";
+            showBgEl.checked = true;
+            syncControlVisibility();
+            loadAndRender();
+        });
+
+        syncControlVisibility();
+        loadAndRender();
+
+        // User peptide upload / projection onto the same UMAP space
+        const projectForm = document.getElementById("umapProjectForm");
+        const projectSeqs = document.getElementById("umapUserSequences");
+        const projectFile = document.getElementById("umapUserFile");
+        const projectBtn = document.getElementById("umapProjectBtn");
+        const exampleBtn = document.getElementById("umapExampleBtn");
+        const clearOverlayBtn = document.getElementById("umapClearOverlayBtn");
+        const projectStatus = document.getElementById("umapProjectStatus");
+        const projectTableWrap = document.getElementById("umapProjectTableWrap");
+        const projectTableBody = document.getElementById("umapProjectTableBody");
+
+        function escapeHtml(str) {
+            return String(str || "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
+        }
+
+        function renderProjectedTable(items) {
+            if (!items || !items.length) {
+                projectTableWrap.classList.add("d-none");
+                clearOverlayBtn.classList.add("d-none");
+                projectTableBody.innerHTML = "";
+                return;
+            }
+            projectTableBody.innerHTML = items.map((p) => {
+                const seqShort = p.sequence.length > 28 ? p.sequence.slice(0, 25) + "..." : p.sequence;
+                const badge = p.exact_match
+                    ? `<span class="badge bg-success-subtle text-success border border-success">Exact (1.000)</span>`
+                    : `<span class="badge bg-primary-subtle text-primary border border-primary">${p.nearest_similarity.toFixed(3)}</span>`;
+                return `<tr>
+                    <td class="fw-semibold">${escapeHtml(p.name)}</td>
+                    <td class="font-monospace" title="${escapeHtml(p.sequence)}">${escapeHtml(seqShort)}</td>
+                    <td class="font-monospace text-muted">(${p.x.toFixed(2)}, ${p.y.toFixed(2)})</td>
+                    <td>
+                        <a href="/search/peptide/${encodeURIComponent(p.nearest_entry_id)}" target="_blank" rel="noopener noreferrer" class="font-monospace fw-bold">
+                            ${escapeHtml(p.nearest_entry_id)}
+                        </a>
+                        ${p.nearest_name ? `<span class="text-muted"> (${escapeHtml(p.nearest_name)})</span>` : ""}
+                    </td>
+                    <td>${badge}</td>
+                    <td>${escapeHtml(p.nearest_groups || "Unannotated")}</td>
+                </tr>`;
+            }).join("");
+            projectTableWrap.classList.remove("d-none");
+            clearOverlayBtn.classList.remove("d-none");
+        }
+
+        if (exampleBtn) {
+            exampleBtn.addEventListener("click", () => {
+                projectSeqs.value =
+                    ">Magainin_2\nGIGKFLHSAKKFGKAFVGEIMNS\n" +
+                    ">Indolicidin\nILPWKWPWWPWRR\n" +
+                    ">DeNovo_Cationic_AMP\nKWKLFKKIGAVLKVLTTGLPALIS";
+            });
+        }
+
+        if (clearOverlayBtn) {
+            clearOverlayBtn.addEventListener("click", () => {
+                userProjectedPeptides = [];
+                projectSeqs.value = "";
+                if (projectFile) projectFile.value = "";
+                projectStatus.classList.add("d-none");
+                renderProjectedTable([]);
+                if (lastUmapPayload) renderUmapPayload(lastUmapPayload);
+            });
+        }
+
+        if (projectForm) {
+            projectForm.addEventListener("submit", async (e) => {
+                e.preventDefault();
+                projectBtn.disabled = true;
+                projectStatus.className = "small mt-2 text-muted";
+                projectStatus.textContent = "Computing embeddings and projecting your peptides onto the UMAP landscape...";
+                projectStatus.classList.remove("d-none");
+
+                try {
+                    const fd = new FormData();
+                    fd.append("sequences", projectSeqs.value || "");
+                    if (projectFile && projectFile.files && projectFile.files[0]) {
+                        fd.append("fasta_file", projectFile.files[0]);
+                    }
+                    const resp = await fetch("/explore/umap/project", { method: "POST", body: fd });
+                    const data = await resp.json();
+                    if (!resp.ok || !data.available) {
+                        throw new Error(data.detail || "Could not project peptides onto UMAP.");
+                    }
+                    userProjectedPeptides = data.peptides || [];
+                    const methodNote = data.projection_method === "esm2_knn_barycentric"
+                        ? "ESM-2 320-D kNN barycentric projection"
+                        : "sequence-composition fallback projection";
+                    projectStatus.className = "small mt-2 text-success fw-semibold";
+                    projectStatus.textContent = `Projected ${userProjectedPeptides.length} peptide(s) onto the UMAP plot (${methodNote}). Look for the amber ★ markers.`;
+                    renderProjectedTable(userProjectedPeptides);
+                    if (lastUmapPayload) renderUmapPayload(lastUmapPayload);
+                } catch (err) {
+                    projectStatus.className = "small mt-2 text-danger fw-semibold";
+                    projectStatus.textContent = err.message || "Projection failed.";
+                } finally {
+                    projectBtn.disabled = false;
+                }
+            });
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 2. Interactive EDA Plotly Charts
+    // ------------------------------------------------------------------
+    async function fetchEdaData() {
+        if (edaDataCache) return edaDataCache;
+        const resp = await fetch("/analytics/eda/data");
+        const data = await resp.json();
+        if (!resp.ok || !data.available) throw new Error(data.detail || "EDA data unavailable.");
+        edaDataCache = data;
+        return data;
+    }
+
+    async function loadEdaAndRender() {
+        const errEl = document.getElementById("edaError");
+        try {
+            const data = await fetchEdaData();
+            errEl.classList.add("d-none");
+            edaRendered = true;
+            const c = themeColors();
+
+            // A. Sequence Length Distribution
+            const lenTraces = [
+                {
+                    type: "bar",
+                    name: `Curated AMPs (${data.total_amp.toLocaleString()})`,
+                    x: data.length_dist.labels,
+                    y: data.length_dist.amp,
+                    marker: { color: "#0ea5e9", opacity: 0.85 },
+                },
+                {
+                    type: "bar",
+                    name: `Decoys (${data.total_decoy.toLocaleString()})`,
+                    x: data.length_dist.labels,
+                    y: data.length_dist.decoy,
+                    marker: { color: "#94a3b8", opacity: 0.65 },
+                },
+            ];
+            const lenLayout = baseLayout({
+                barmode: "overlay",
+                xaxis: { title: "Sequence Length (aa)", gridcolor: c.grid, tickangle: -40 },
+                yaxis: { title: "Peptide Count", gridcolor: c.grid },
+            });
+            Plotly.react(document.getElementById("edaLengthPlot"), lenTraces, lenLayout, PLOT_CONFIG);
+
+            // B. Net Charge Distribution
+            const chgTraces = [
+                {
+                    type: "bar",
+                    name: "Curated AMPs",
+                    x: data.charge_dist.labels,
+                    y: data.charge_dist.amp,
+                    marker: { color: "#0d9488", opacity: 0.85 },
+                },
+                {
+                    type: "bar",
+                    name: "Decoys",
+                    x: data.charge_dist.labels,
+                    y: data.charge_dist.decoy,
+                    marker: { color: "#94a3b8", opacity: 0.65 },
+                },
+            ];
+            const chgLayout = baseLayout({
+                barmode: "overlay",
+                xaxis: { title: "Net Charge (pH 7.0)", gridcolor: c.grid },
+                yaxis: { title: "Peptide Count", gridcolor: c.grid },
+            });
+            Plotly.react(document.getElementById("edaChargePlot"), chgTraces, chgLayout, PLOT_CONFIG);
+
+            // C. Amino Acid Residue Composition
+            const aaTraces = [
+                {
+                    type: "bar",
+                    name: "Curated AMPs",
+                    x: data.aa_composition.amino_acids,
+                    y: data.aa_composition.amp,
+                    marker: { color: "#0ea5e9" },
+                    hovertemplate: "<b>%{x}</b>: %{y:.2f}% (Curated AMPs)<extra></extra>",
+                },
+                {
+                    type: "bar",
+                    name: "Decoys",
+                    x: data.aa_composition.amino_acids,
+                    y: data.aa_composition.decoy,
+                    marker: { color: "#64748b" },
+                    hovertemplate: "<b>%{x}</b>: %{y:.2f}% (Decoys)<extra></extra>",
+                },
+            ];
+            const aaLayout = baseLayout({
+                barmode: "group",
+                xaxis: { title: "Amino Acid Residue", gridcolor: c.grid },
+                yaxis: { title: "Frequency (%)", gridcolor: c.grid },
+            });
+            Plotly.react(document.getElementById("edaAaPlot"), aaTraces, aaLayout, PLOT_CONFIG);
+
+            // D. Top 20 Target Organisms (horizontal bars)
+            const orgsRev = [...data.top_organisms.organisms].reverse();
+            const measRev = [...data.top_organisms.measurements].reverse();
+            const pepRev = [...data.top_organisms.peptides].reverse();
+            const orgTraces = [
+                {
+                    type: "bar",
+                    orientation: "h",
+                    name: "Measurements",
+                    y: orgsRev,
+                    x: measRev,
+                    customdata: pepRev,
+                    marker: { color: "#0ea5e9" },
+                    hovertemplate: "<b>%{y}</b><br>Measurements: %{x:,}<br>Unique peptides: %{customdata:,}<extra></extra>",
+                },
+            ];
+            const orgLayout = baseLayout({
+                margin: { l: 175, r: 22, t: 24, b: 46 },
+                showlegend: false,
+                xaxis: { title: "Activity Measurements", gridcolor: c.grid },
+                yaxis: { gridcolor: c.grid, automargin: true },
+            });
+            const orgEl = document.getElementById("edaOrgPlot");
+            Plotly.react(orgEl, orgTraces, orgLayout, PLOT_CONFIG).then(() => {
+                if (!orgEl._boundClick) {
+                    orgEl._boundClick = true;
+                    orgEl.on("plotly_click", (ev) => {
+                        if (ev && ev.points && ev.points.length) {
+                            const name = ev.points[0].y;
+                            if (name) window.open(`/targets?q=${encodeURIComponent(name)}`, "_blank");
+                        }
+                    });
+                }
+            });
+
+            // E. Physicochemical Space (MW vs LogP WebGL scatter)
+            const scAmp = data.physicochemical_space.amp;
+            const scDec = data.physicochemical_space.decoy;
+            const scTraces = [
+                {
+                    type: "scattergl",
+                    mode: "markers",
+                    name: "Decoys (sampled)",
+                    x: scDec.mw,
+                    y: scDec.logp,
+                    marker: { size: 4, color: c.bgPts },
+                    hovertemplate: "Decoy · MW %{x} Da · LogP %{y}<extra></extra>",
+                },
+                {
+                    type: "scattergl",
+                    mode: "markers",
+                    name: "Curated AMPs (sampled)",
+                    x: scAmp.mw,
+                    y: scAmp.logp,
+                    customdata: scAmp.id.map((id, i) => [id, scAmp.charge[i], scAmp.len[i]]),
+                    marker: {
+                        size: 5,
+                        opacity: 0.78,
+                        color: scAmp.charge,
+                        colorscale: "Viridis",
+                        cmin: -5,
+                        cmax: 15,
+                        showscale: true,
+                        colorbar: { title: { text: "Charge", side: "right" }, thickness: 12 },
+                    },
+                    hovertemplate:
+                        "<b>%{customdata[0]}</b><br>MW: %{x} Da · LogP: %{y}<br>" +
+                        "Charge: %{customdata[1]} · Len: %{customdata[2]} aa<br>" +
+                        "<span style='font-size:11px'>Click to open entry</span><extra></extra>",
+                },
+            ];
+            const scLayout = baseLayout({
+                xaxis: { title: "Molecular Weight (Da)", gridcolor: c.grid },
+                yaxis: { title: "RDKit LogP", gridcolor: c.grid },
+            });
+            const scEl = document.getElementById("edaPhysChemPlot");
+            Plotly.react(scEl, scTraces, scLayout, PLOT_CONFIG).then(() => {
+                if (!scEl._boundClick) {
+                    scEl._boundClick = true;
+                    scEl.on("plotly_click", (ev) => {
+                        if (ev && ev.points && ev.points.length) {
+                            const cd = ev.points[0].customdata;
+                            if (cd && cd[0]) window.open(`/search/peptide/${encodeURIComponent(cd[0])}`, "_blank");
+                        }
+                    });
+                }
+            });
+        } catch (err) {
+            errEl.textContent = err.message || "Could not load EDA plots.";
+            errEl.classList.remove("d-none");
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 3. Interactive Anomaly Detection Plotly Charts
+    // ------------------------------------------------------------------
+    async function renderAnomalyPlots() {
+        const featEl = document.getElementById("anomFeaturePlot");
+        const scoreEl = document.getElementById("anomScorePlot");
+        if (!featEl) return;
+        anomRendered = true;
+        const c = themeColors();
+
+        // A. Feature Averages: Normal vs. Anomalous
+        try {
+            const raw = JSON.parse(featEl.getAttribute("data-features") || "{}");
+            const keys = Object.keys(raw);
+            const labels = keys.map((k) => k.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase()));
+            const normalVals = keys.map((k) => Number(raw[k].inliers_mean || 0));
+            const anomVals = keys.map((k) => Number(raw[k].anomalies_mean || 0));
+
+            const traces = [
+                { type: "bar", name: "Normal Peptides (Inliers)", x: labels, y: normalVals, marker: { color: "#0ea5e9" } },
+                { type: "bar", name: "Anomalous Peptides (Outliers)", x: labels, y: anomVals, marker: { color: "#ef4444" } },
+            ];
+            const layout = baseLayout({
+                barmode: "group",
+                xaxis: { gridcolor: c.grid },
+                yaxis: { title: "Mean Value (log scale)", type: "log", gridcolor: c.grid },
+            });
+            Plotly.react(featEl, traces, layout, PLOT_CONFIG);
+        } catch (_) {}
+
+        // B. Isolation Forest Score Distribution
+        if (scoreEl) {
+            try {
+                const data = await fetchEdaData();
+                if (data.anomaly_scores && data.anomaly_scores.available) {
+                    const traces = [
+                        {
+                            type: "bar",
+                            name: "Normal (Score >= 0)",
+                            x: data.anomaly_scores.centers,
+                            y: data.anomaly_scores.normal,
+                            marker: { color: "#0ea5e9", opacity: 0.85 },
+                        },
+                        {
+                            type: "bar",
+                            name: "Anomalous (Score < 0)",
+                            x: data.anomaly_scores.centers,
+                            y: data.anomaly_scores.anomalous,
+                            marker: { color: "#ef4444", opacity: 0.9 },
+                        },
+                    ];
+                    const layout = baseLayout({
+                        barmode: "stack",
+                        xaxis: { title: "Isolation Forest Anomaly Score", gridcolor: c.grid },
+                        yaxis: { title: "Peptide Count", gridcolor: c.grid },
+                        shapes: [{
+                            type: "line", x0: 0, x1: 0, y0: 0, y1: 1, yref: "paper",
+                            line: { color: "#f59e0b", width: 2, dash: "dash" },
+                        }],
+                    });
+                    Plotly.react(scoreEl, traces, layout, PLOT_CONFIG);
+                } else {
+                    scoreEl.innerHTML = '<div class="text-center text-muted small py-5">Per-peptide anomaly scores are not populated in this database build.</div>';
+                }
+            } catch (_) {}
+        }
+    }
+
+    // Re-theme all rendered Plotly charts live when the user toggles dark/light mode.
+    new MutationObserver(() => {
+        if (window._rerenderUmap) window._rerenderUmap();
+        if (edaRendered) loadEdaAndRender();
+        if (anomRendered) renderAnomalyPlots();
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-bs-theme"] });
+
+    initUmapExplorer();
+});
 </script>
 {% endblock %}

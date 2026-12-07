@@ -13,6 +13,9 @@ Every test builds against a synthetic repository root in ``tmp_path``, so nothin
 """
 import json
 import os
+import pathlib
+import shutil
+import subprocess
 from typing import Any
 
 import pytest
@@ -216,12 +219,60 @@ class TestBuild:
         with pytest.raises(ValueError, match="not both"):
             zd.build(root=root, archive=False, bump="minor", set_version="3.0.0")
 
-    def test_the_tarball_name_carries_the_version(self, tmp_path: Any) -> None:
+    def test_the_tarball_name_carries_the_project_and_version(self, tmp_path: Any) -> None:
+        """The published artifact is named for the release, not for this module's build directory."""
         root = _make_root(tmp_path, "1.0.0")
         out = zd.build(root=root, bump="major")
         assert out["version"] == "2.0.0"
-        assert os.path.basename(out["tarball"]) == "zenodo_dump-v2.0.0.tar.gz"
+        assert os.path.basename(out["tarball"]) == "sAMPle-version-2.0.0.tar.gz"
         assert os.path.exists(out["tarball"])
+
+    def test_the_tarball_unpacks_to_a_directory_named_for_the_release(self, tmp_path: Any) -> None:
+        """A download called sAMPle-version-2.0.0.tar.gz must not yield `zenodo_dump/`."""
+        root = _make_root(tmp_path, "1.0.0")
+        out = zd.build(root=root, bump="major")
+        listing = subprocess.run(["tar", "-tzf", out["tarball"]], check=True,
+                                 capture_output=True, text=True).stdout.splitlines()
+        tops = {entry.split("/")[0] for entry in listing if entry.strip()}
+        assert tops == {"sAMPle-version-2.0.0"}
+
+    def test_the_landing_page_is_inside_the_archive(self, tmp_path: Any) -> None:
+        root = _make_root(tmp_path, "1.0.0")
+        out = zd.build(root=root)
+        page = os.path.join(out["dump_dir"], "index.html")
+        assert os.path.exists(page)
+        body = open(page, encoding="utf-8").read()
+        assert "sAMPle release v1.0.0" in body
+        listing = subprocess.run(["tar", "-tzf", out["tarball"]], check=True,
+                                 capture_output=True, text=True).stdout
+        assert "/index.html" in listing
+
+    def test_an_uploadable_copy_of_the_page_sits_beside_the_tarball(self, tmp_path: Any) -> None:
+        """Zenodo's record needs the page without anyone unpacking the tarball first."""
+        root = _make_root(tmp_path, "1.0.0")
+        out = zd.build(root=root)
+        beside = os.path.join(root, "data", "sAMPle-version-1.0.0.index.html")
+        assert os.path.exists(beside)
+        assert out["tarball_sha256"] in open(beside, encoding="utf-8").read(), \
+            "the uploadable copy is written after the tarball, so it can state the checksum"
+
+    def test_the_landing_page_survives_a_rebuild(self, tmp_path: Any) -> None:
+        """index.html is a declared archive entry; the root prune must not treat it as stray."""
+        root = _make_root(tmp_path, "1.0.0")
+        zd.build(root=root, archive=False)
+        out = zd.build(root=root, archive=False)
+        assert os.path.exists(os.path.join(out["dump_dir"], "index.html"))
+        assert "index.html" not in out["stale_removed"]
+
+    def test_the_page_reports_the_served_model_count_it_measured(self, tmp_path: Any) -> None:
+        root = _make_root(tmp_path, "1.0.0")
+        served = (pathlib.Path(root) / "data" / "sample_final_release" / "models"
+                  / "antibacterial" / "general" / "any" / "classification")
+        served.mkdir(parents=True)
+        (served / "flaml.pkl").write_text("model", encoding="utf-8")
+        out = zd.build(root=root, archive=False)
+        body = open(os.path.join(out["dump_dir"], "index.html"), encoding="utf-8").read()
+        assert "<strong>1 served model</strong>" in body
 
     def test_the_tarball_gets_a_sha256_sidecar_matching_its_contents(self, tmp_path: Any) -> None:
         root = _make_root(tmp_path, "1.0.0")
@@ -311,3 +362,35 @@ class TestBuild:
                      "pyproject.toml", "environment.yml", "environments", "VERSION",
                      "MANIFEST.json", "sample_records_json_pdb_sdf.zip", *zd.RELEASE_TREES):
             assert os.path.exists(os.path.join(out["dump_dir"], name)), f"{name} was pruned"
+
+class TestConcurrency:
+    """Two builds writing one archive is the failure that looks like a clean build."""
+
+    def test_a_second_build_is_refused_while_one_holds_the_lock(self, tmp_path: Any) -> None:
+        root = _make_root(tmp_path, "1.0.0")
+        data_dir = os.path.join(root, "data")
+        with zd.archive_lock(data_dir):
+            with pytest.raises(zd.BuildInProgress, match="Another archive build"):
+                zd.build(root=root, archive=False)
+
+    def test_the_lock_is_released_after_a_build(self, tmp_path: Any) -> None:
+        root = _make_root(tmp_path, "1.0.0")
+        zd.build(root=root, archive=False)
+        # Acquiring it now must not raise: a finished build leaves nothing held.
+        with zd.archive_lock(os.path.join(root, "data")):
+            pass
+
+    def test_the_lock_is_released_when_a_build_fails(self, tmp_path: Any) -> None:
+        root = _make_root(tmp_path, "1.0.0")
+        shutil.rmtree(os.path.join(root, "data", zd.RELEASE_TREES[0]))
+        with pytest.raises(FileNotFoundError):
+            zd.build(root=root, archive=False)
+        with zd.archive_lock(os.path.join(root, "data")):
+            pass
+
+    def test_a_dry_run_does_not_take_the_lock(self, tmp_path: Any) -> None:
+        """Inspecting a build in progress is legitimate and must not be blocked."""
+        root = _make_root(tmp_path, "1.0.0")
+        with zd.archive_lock(os.path.join(root, "data")):
+            out = zd.build(root=root, archive=False, dry_run=True)
+        assert out["dry_run"] is True

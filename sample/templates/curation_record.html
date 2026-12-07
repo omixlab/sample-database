@@ -1,0 +1,206 @@
+{% extends "curation_base.html" %}
+
+{% macro field_form(entry_id, kind, target_id, f) -%}
+<form method="post" action="/admin/curation/record/{{ entry_id }}/edit" class="row g-1 align-items-center mb-1">
+    <input type="hidden" name="target_kind" value="{{ kind }}">
+    <input type="hidden" name="target_id" value="{{ target_id }}">
+    <input type="hidden" name="field" value="{{ f.field }}">
+    <div class="col-md-3">
+        <label class="form-label small mb-0">{{ f.label }}
+            {% if f.is_curated %}<span class="badge bg-warning text-dark" title="Corrected by a curator">edited</span>{% endif %}
+        </label>
+    </div>
+    <div class="col-md-5">
+        <input class="form-control form-control-sm {% if f.is_curated %}border-warning{% endif %}"
+               name="value" value="{{ f.value }}">
+    </div>
+    <div class="col-md-3">
+        <input class="form-control form-control-sm" name="note" placeholder="why (optional)">
+    </div>
+    <div class="col-md-1">
+        <button class="btn btn-sm btn-outline-primary w-100" type="submit">Save</button>
+    </div>
+    {% if f.is_curated %}
+    <div class="col-12 ps-md-3">
+        <span class="pipeline-value">extracted: {{ f.pipeline_value or "(empty)" }}</span>
+    </div>
+    {% endif %}
+</form>
+{%- endmacro %}
+
+{% block content %}
+{% set r = record %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+    <div>
+        <p class="small mb-1"><a href="/admin/curation" class="text-decoration-none">&larr; Queue</a></p>
+        <h1 class="h4 fw-bold mb-1">{{ r.entry_id }}</h1>
+        <p class="small text-muted mb-0">
+            {{ r.activities|length }} activit{{ "y" if r.activities|length == 1 else "ies" }},
+            {{ r.documents|length }} source document{{ "" if r.documents|length == 1 else "s" }}
+            {% if r.summary.reviewers %}
+            &middot; reviewed by {{ r.summary.reviewers|join(", ") }}
+            {% endif %}
+        </p>
+    </div>
+    <form method="post" action="/admin/curation/record/{{ r.entry_id }}/review" class="d-flex gap-2">
+        <input class="form-control form-control-sm" name="note" placeholder="note (optional)" style="min-width:16rem;">
+        <button class="btn btn-sm btn-success text-nowrap" type="submit">&#10004; Mark record reviewed</button>
+    </form>
+</div>
+
+{% if request.query_params.get('message') %}
+<div class="alert alert-info py-2 small">{{ request.query_params.get('message') }}</div>
+{% endif %}
+
+<div class="row g-3">
+    <div class="col-lg-7">
+        <div class="card p-3 mb-3">
+            <h2 class="h6 fw-bold mb-2">Peptide</h2>
+            {% for f in r.peptide_fields %}{{ field_form(r.entry_id, "peptide", r.entry_id, f) }}{% endfor %}
+        </div>
+
+        <div class="card p-3 mb-3">
+            <h2 class="h6 fw-bold mb-2">Activities</h2>
+            <p class="small text-muted">
+                A tick marks an activity somebody has checked against the source. Correcting a
+                field counts as checking it, since the curator had to read the source to do it.
+            </p>
+            <div class="accordion" id="activities">
+                {% for a in r.activities %}
+                {% set v = verified.get(a.id) %}
+                <div class="accordion-item">
+                    <h3 class="accordion-header">
+                        <button class="accordion-button collapsed py-2" type="button"
+                                data-bs-toggle="collapse" data-bs-target="#act-{{ a.id }}">
+                            <span class="me-2">
+                                {% if v %}
+                                <span class="text-success" title="Verified by {{ v.reviewers|join(', ') }} on {{ v.at }}">&#10004;</span>
+                                {% else %}<span class="text-muted" title="Not yet reviewed">&#9675;</span>{% endif %}
+                            </span>
+                            <span class="small">
+                                {% for f in a.fields %}{% if f.field in ('activity_type', 'value', 'unit', 'target_organism') %}<span class="me-2">{{ f.value or "—" }}</span>{% endif %}{% endfor %}
+                            </span>
+                        </button>
+                    </h3>
+                    <div id="act-{{ a.id }}" class="accordion-collapse collapse" data-bs-parent="#activities">
+                        <div class="accordion-body">
+                            {% for f in a.fields %}{{ field_form(r.entry_id, "activity", a.id, f) }}{% endfor %}
+                            <form method="post" action="/admin/curation/record/{{ r.entry_id }}/review" class="d-flex gap-2 mt-2">
+                                <input type="hidden" name="target_id" value="{{ a.id }}">
+                                <input class="form-control form-control-sm" name="note" placeholder="note (optional)">
+                                <button class="btn btn-sm btn-outline-success text-nowrap" type="submit">&#10004; Verify this activity</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div class="card p-3">
+            <h2 class="h6 fw-bold mb-2">Notes</h2>
+            <p class="small text-muted">Notes are shown to visitors on the public peptide page.</p>
+            <form method="post" action="/admin/curation/record/{{ r.entry_id }}/note" class="d-flex gap-2 mb-3">
+                <input class="form-control form-control-sm" name="note" placeholder="Something a reader should know about this record" required>
+                <button class="btn btn-sm btn-outline-primary text-nowrap" type="submit">Add note</button>
+            </form>
+            {% for n in r.summary.notes %}
+            <div class="border-start border-3 ps-2 mb-2 small">
+                <div>{{ n.note }}</div>
+                <div class="text-muted" style="font-size:.75rem;">{{ n.reviewer }} &middot; {{ n.created_at }}</div>
+            </div>
+            {% else %}
+            <p class="small text-muted mb-0">No notes yet.</p>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        <div class="card p-3 mb-3">
+            <h2 class="h6 fw-bold mb-2">Source evidence</h2>
+            <p class="small text-muted">
+                Where this record came from. Open a document to see the extraction it produced and
+                the passage the claim was read from.
+            </p>
+            {% for d in r.documents %}
+            <div class="mb-2">
+                <button class="btn btn-sm btn-outline-secondary w-100 text-start evidence-btn"
+                        data-kind="{{ d.kind }}" data-source="{{ d.source }}" data-doc="{{ d.doc_id }}"
+                        data-target="#ev-{{ loop.index }}">
+                    <span class="badge bg-secondary">{{ d.source }}</span>
+                    <span class="font-monospace" style="font-size:.74rem;">{{ d.doc_id }}</span>
+                </button>
+                <div id="ev-{{ loop.index }}" class="mt-2"></div>
+            </div>
+            {% else %}
+            <p class="small text-muted mb-0">This record cites no source document.</p>
+            {% endfor %}
+        </div>
+
+        <div class="card p-3">
+            <h2 class="h6 fw-bold mb-2">History</h2>
+            {% for h in r.history %}
+            <div class="border-start border-3 ps-2 mb-2 small {% if not h.live %}opacity-50{% endif %}">
+                <div>
+                    <span class="badge {% if h.action == 'edit' %}bg-primary{% elif h.action == 'review' %}bg-success{% elif h.action == 'undo' %}bg-warning text-dark{% else %}bg-secondary{% endif %}">{{ h.action }}</span>
+                    {% if h.field_label %}<strong>{{ h.field_label }}</strong>{% endif %}
+                    {% if not h.live %}<span class="badge bg-light text-dark border">reverted</span>{% endif %}
+                </div>
+                {% if h.action in ('edit', 'undo') %}
+                <div class="pipeline-value">{{ h.old_value or "(empty)" }} &rarr; {{ h.new_value or "(empty)" }}</div>
+                {% endif %}
+                {% if h.note %}<div class="fst-italic">{{ h.note }}</div>{% endif %}
+                <div class="text-muted d-flex justify-content-between align-items-center" style="font-size:.75rem;">
+                    <span>{{ h.reviewer }} &middot; {{ h.created_at }}</span>
+                    {% if h.live and h.action in ('edit', 'undo') %}
+                    <form method="post" action="/admin/curation/record/{{ r.entry_id }}/undo" class="m-0">
+                        <input type="hidden" name="event_id" value="{{ h.id }}">
+                        <button class="btn btn-link btn-sm p-0 text-decoration-none" type="submit">undo</button>
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+            {% else %}
+            <p class="small text-muted mb-0">Nothing recorded yet.</p>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+
+<script>
+    // Evidence is fetched when a document is opened: rendering a crop costs a PDF open, and a
+    // record can cite seven documents.
+    document.querySelectorAll(".evidence-btn").forEach((button) => {
+        button.addEventListener("click", async () => {
+            const panel = document.querySelector(button.dataset.target);
+            if (panel.dataset.loaded) { panel.classList.toggle("d-none"); return; }
+            panel.innerHTML = '<div class="small text-muted">Looking in the PDF…</div>';
+            const url = `/admin/curation/evidence/{{ r.entry_id }}?kind=${encodeURIComponent(button.dataset.kind)}`
+                      + `&source=${encodeURIComponent(button.dataset.source)}`
+                      + `&doc_id=${encodeURIComponent(button.dataset.doc)}`;
+            try {
+                const data = await (await fetch(url)).json();
+                let html = "";
+                if (data.crop_url) {
+                    html += `<div class="evidence-frame p-2 mb-2"><img src="${data.crop_url}" alt="Passage from the source document"></div>`;
+                    html += `<div class="small text-muted mb-2">Page ${data.page} &middot; matched &ldquo;${data.matched}&rdquo;</div>`;
+                } else if (data.reason) {
+                    html += `<div class="alert alert-warning py-2 small mb-2">${data.reason}</div>`;
+                }
+                if (data.pdf_url) {
+                    html += `<a class="btn btn-sm btn-outline-primary mb-2" target="_blank" rel="noopener" href="${data.pdf_url}${data.page ? '#page=' + data.page : ''}">Open the PDF</a>`;
+                }
+                if (data.peptide) {
+                    html += `<details class="small"><summary class="text-muted">Extraction JSON</summary>`
+                          + `<pre class="small mt-2" style="max-height:18rem;overflow:auto;">${
+                                JSON.stringify(data.peptide, null, 2).replace(/</g, "&lt;")}</pre></details>`;
+                }
+                panel.innerHTML = html || '<div class="small text-muted">Nothing recorded for this document.</div>';
+                panel.dataset.loaded = "1";
+            } catch (e) {
+                panel.innerHTML = '<div class="small text-danger">Could not load the evidence.</div>';
+            }
+        });
+    });
+</script>
+{% endblock %}

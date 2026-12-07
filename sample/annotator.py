@@ -103,34 +103,29 @@ def _pfam_scan(sequence: str, hmm_path: Optional[str] = None,
     return hits[:max_hits]
 
 
-def _sample_hits(sequence: str, max_mismatches: int = 2, max_hits: int = 20) -> List[Dict[str, Any]]:
+def _sample_hits(sequence: str, max_hits: int = 20) -> List[Dict[str, Any]]:
     """
-    Finds near-identical peptides already in the release, and whether each carries a literature or
-    patent reference.
-
-    :param sequence: One-letter sequence, already cleaned.
-    :param max_mismatches: Substitutions tolerated; passed through to
-        :func:`sample.similarity.search`.
-    :param max_hits: Maximum peptides to report.
-    :returns: One dict per hit (``entry_id``, ``identity``, ``mismatches``, ``has_literature``,
-        ``has_patent``), closest match first, or ``[]`` when nothing is near enough or the lookup
-        fails.
+    Finds nearest curated peptides in ESM-2 embedding space (replacing PepMatch) and reports
+    whether each carries a literature or patent reference.
     """
-    from sample import db, similarity
+    from sample import db
+    from sample.knn_predictor import predict_batch
 
     try:
-        hits = similarity.search(sequence, max_mismatches=max_mismatches, limit=max_hits)
+        preds = predict_batch([sequence])
+        hits = (preds[0].get("similar_entries") or [])[:max_hits] if preds else []
     except Exception as e:
-        logger.error(f"SAMPLE hit lookup failed: {e}")
+        logger.error(f"SAMPLE embedding neighbor lookup failed: {e}")
         return []
 
     annotated: List[Dict[str, Any]] = []
     for hit in hits:
         peptide = db.get_peptide(hit["entry_id"])
+        sim = float(hit.get("similarity", 0.0))
         annotated.append({
             "entry_id": hit["entry_id"],
-            "identity": hit["identity"],
-            "mismatches": hit["mismatches"],
+            "identity": round(sim * 100.0, 2),
+            "mismatches": 0,
             "has_literature": bool(peptide and peptide.get("LITERATURE")),
             "has_patent": bool(peptide and peptide.get("PATENT")),
         })
@@ -149,20 +144,27 @@ def run_annotation(sequence: str) -> Dict[str, Any]:
         docstring for which are real right now), so a caller can show what did not run and why,
         rather than a silent gap.
     """
+    from sample.cache import cache_get, cache_set, sha256_json
     from sample.peptide_predictors import EXTERNAL_PREDICTORS, predictor_availability
 
     lines = [line.strip() for line in str(sequence).strip().splitlines()]
     cleaned = "".join(l for l in lines if l and not l.startswith(">")).upper().replace(" ", "")
 
+    avail = predictor_availability()
     result: Dict[str, Any] = {
         "sequence": cleaned,
         "hemopi2": None,
         "pfam_hits": [],
         "sample_hits": [],
-        "predictors_available": predictor_availability(),
+        "predictors_available": avail,
     }
     if not cleaned:
         return result
+
+    checksum = sha256_json({"v": 1, "seq": cleaned, "predictors": avail})
+    cached = cache_get("annotator", checksum)
+    if isinstance(cached, dict):
+        return cached
 
     hemopi = next((p for p in EXTERNAL_PREDICTORS if p.name == "hemopi2"), None)
     if hemopi is not None and hemopi.available():
@@ -171,4 +173,5 @@ def run_annotation(sequence: str) -> Dict[str, Any]:
 
     result["pfam_hits"] = _pfam_scan(cleaned)
     result["sample_hits"] = _sample_hits(cleaned)
+    cache_set("annotator", checksum, result)
     return result

@@ -391,7 +391,21 @@ def train_flaml_tasks(namespaces: List[str],
             record = M.train_task(
                 df, spec.y, columns, spec.name, FLAML_BLOCK_NAME, groups,
                 learning_task=spec.task, model_factory=FlamlXGBoostEstimator,
-                calibrate_threshold=False,
+                # Threshold optimization ON. Left False, every served classifier reported at a
+                # hard 0.5 while fit_and_validate's out-of-fold F1 calibration sat unused, and 0.5
+                # is the wrong cutoff for a task with 0.25-0.64% prevalence: scale_pos_weight
+                # corrects the training LOSS for imbalance but leaves the decision boundary where
+                # it was, which is a separate and uncorrected source of the same under-prediction.
+                # That is what produced F1 of 0.020-0.052 on models whose ROC-AUC was 0.78-0.97 --
+                # the ranking was sound and the operating point was not.
+                #
+                # The False was a cost concession from when a calibration fold meant a second
+                # TIME_BUDGET_SECONDS FLAML search. It no longer does: a fold is a
+                # FrozenXGBoostEstimator clone of the already-found configuration, which is why
+                # FLAML_N_CALIBRATION_FOLDS could be raised off 1. Calibration is pooled
+                # out-of-fold over the TRAINING split only -- never the holdout it is scored on,
+                # which would be tuning a parameter against the number meant to validate it.
+                calibrate_threshold=True,
                 n_calibration_folds=FLAML_N_CALIBRATION_FOLDS,
                 n_y_randomizations=FLAML_N_Y_RANDOMIZATIONS)
         except Exception as e:

@@ -1,0 +1,408 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12">
+        <p class="small mb-1">
+            <a href="/targets" class="text-decoration-none">&larr; Biological Targets</a>
+        </p>
+        <h1 class="h2 fw-bold mb-2">Target <span class="text-gradient">Potency Regression Models</span></h1>
+        <p class="text-muted mb-0">
+            Organism-specific quantitative potency predictors trained with default XGBoost regression
+            (no hyperparameter tuning) under strict <strong>40% CD-HIT cluster-aware splitting</strong>,
+            strictly separated by <strong>assay metric</strong> (MIC, MBC, IC<sub>50</sub>, etc.) and
+            <strong>reported unit</strong> (never mixing units or metrics; <strong>&micro;M preferred</strong>).
+            Only models passing reliability validation (<strong>holdout R&sup2; &ge; 0.50</strong>,
+            95% bootstrap CI lower bound &ge; 0.10, y-randomization null R&sup2; &le; 0.10, and
+            normality-selected null significance <em>p</em> &lt; 0.05) are exposed here.
+        </p>
+    </div>
+</div>
+
+{% if models %}
+<div class="row g-4 mb-4">
+    <!-- Left: Interactive Predictor -->
+    <div class="col-lg-7">
+        <div class="card p-4 h-100">
+            <h2 class="h5 fw-bold mb-3">Predict Quantitative Activity &amp; Potency</h2>
+            <form id="target-reg-form">
+                <div class="mb-3">
+                    <label for="reg-model-select" class="form-label small text-muted text-uppercase fw-bold">
+                        Organism &amp; Assay Model ({{ models|length }} reliable model{{ '' if models|length == 1 else 's' }})
+                    </label>
+                    <select class="form-select" id="reg-model-select" name="model_id" required>
+                        {% for m in models %}
+                        {% set h = (m.metrics.holdout if m.metrics else {}) %}
+                        <option value="{{ m.model_id }}"
+                                {% if selected_model and selected_model.model_id == m.model_id %}selected{% endif %}>
+                            {{ m.target }} — {{ m.metric_name or m.assay_type }} ({{ m.unit }}){% if h.r2 is not none %} | R² {{ "%.3f"|format(h.r2) }}, ρ {{ "%.3f"|format(h.spearman_r or 0) }}{% endif %}
+                        </option>
+                        {% endfor %}
+                    </select>
+                    <div class="form-text">
+                        Predictions return both the <strong>raw concentration</strong> in the model's exact reported unit
+                        and standardized <strong>potency (&minus;log<sub>10</sub>[M])</strong>, alongside standardized
+                        <em>k</em>-NN <strong>Domain of Applicability</strong> analysis.
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label for="reg-peptides" class="form-label small text-muted text-uppercase fw-bold">
+                        Peptide Sequences (FASTA or one per line, up to 50)
+                    </label>
+                    <textarea class="form-control font-monospace" id="reg-peptides" name="sequences" rows="5"
+                              placeholder=">magainin-2&#10;GIGKFLHSAKKFGKAFVGEIMNS&#10;>indolicidin&#10;ILPWKWPWWPWRR" required>{{ prefill_sequence or '' }}</textarea>
+                    <div class="form-text">Canonical 20 amino acids only. Cached in Redis by SHA-256 checksum until app restart.</div>
+                </div>
+
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <button type="submit" class="btn btn-gradient px-4" id="reg-submit-btn">Predict potency</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="reg-example-btn">Load example peptides</button>
+                    <div id="reg-spinner" class="d-none d-flex align-items-center gap-2 text-muted small ms-2">
+                        <div class="spinner-border spinner-border-sm text-primary" role="status"></div>
+                        <span>Scoring sequences &amp; checking domain of applicability&hellip;</span>
+                    </div>
+                </div>
+
+                <div id="reg-error" class="alert alert-danger mt-3 d-none small" role="alert"></div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Right: Selected Model Validation & Domain of Applicability Card -->
+    <div class="col-lg-5">
+        <div class="card p-4 h-100" id="selected-model-card">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                <div>
+                    <h2 class="h5 fw-bold mb-1" id="sm-title">Model Validation &amp; Applicability Domain</h2>
+                    <p class="small text-muted mb-0" id="sm-subtitle"></p>
+                </div>
+                <span class="badge bg-success-subtle text-success-emphasis">R&sup2; &ge; 0.50 Verified</span>
+            </div>
+
+            <div class="table-responsive mt-2">
+                <table class="table table-sm align-middle mb-2">
+                    <tbody id="sm-metrics-body"></tbody>
+                </table>
+            </div>
+
+            <div class="p-3 rounded border bg-body-tertiary small mb-3" id="sm-ad-box"></div>
+
+            <div class="d-flex flex-wrap gap-2 mt-auto">
+                <a id="sm-target-link" href="/targets" class="btn btn-sm btn-outline-primary">Open Target Page</a>
+                <a id="sm-dataset-link" href="#" class="btn btn-sm btn-outline-secondary">Full Validation &amp; Split Audit</a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Prediction Results Panel -->
+<div id="reg-results-card" class="card p-4 mb-4 d-none">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+            <h2 class="h5 fw-bold mb-0">Prediction Results</h2>
+            <p class="small text-muted mb-0" id="reg-results-meta"></p>
+        </div>
+        <div class="btn-group btn-group-sm">
+            <button type="button" class="btn btn-outline-primary" id="reg-dl-csv">Download CSV</button>
+            <button type="button" class="btn btn-outline-secondary" id="reg-dl-json">Download JSON</button>
+        </div>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-striped align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Peptide</th>
+                    <th>Sequence</th>
+                    <th class="text-end">Predicted Raw Value</th>
+                    <th class="text-end">Potency (&minus;log<sub>10</sub>[M])</th>
+                    <th>Domain of Applicability</th>
+                    <th class="text-end"><em>k</em>-NN Distance / Threshold</th>
+                </tr>
+            </thead>
+            <tbody id="reg-results-body"></tbody>
+        </table>
+    </div>
+    <p class="small text-muted mt-2 mb-0">
+        <strong>Domain of Applicability:</strong> Identical standardized <em>k</em>-nearest-neighbor
+        distance criterion used in the AMP Prediction model (mean Euclidean distance to the 5 nearest
+        training peptides in standardized 586-feature space &le; training mean + 3 SD). Peptides outside
+        the domain are still scored but flagged with a caution badge.
+    </p>
+</div>
+
+<!-- Full Catalog of Reliable Models -->
+<div class="card p-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+            <h2 class="h5 fw-bold mb-1">Published Organism-Specific Regression Models</h2>
+            <p class="small text-muted mb-0">
+                Every model below passed strict 40% CD-HIT holdout validation (R&sup2; &ge; 0.50,
+                95% bootstrap CI lower bound &ge; 0.10, y-randomization null R&sup2; &le; 0.10, <em>p</em> &lt; 0.05).
+                Models trained in <strong>&micro;M</strong> are listed first and preferred.
+            </p>
+        </div>
+        <input type="text" id="reg-catalog-filter" class="form-control form-control-sm"
+               style="max-width: 260px;" placeholder="Filter organism or metric...">
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0" id="reg-catalog-table">
+            <thead>
+                <tr>
+                    <th>Organism / Target</th>
+                    <th>Metric &amp; Unit</th>
+                    <th class="text-end">n (Train / Test)</th>
+                    <th class="text-end">Holdout R&sup2; [95% CI]</th>
+                    <th class="text-end">Spearman &rho;</th>
+                    <th class="text-end">RMSE</th>
+                    <th class="text-end">y-Rand R&sup2;</th>
+                    <th class="text-end">AD Threshold</th>
+                    <th class="text-end">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for m in models %}
+                {% set met = m.metrics or {} %}
+                {% set h = met.holdout or {} %}
+                {% set ci = met.holdout_ci95 or {} %}
+                {% set yr = met.y_randomization or {} %}
+                {% set ad = met.applicability_domain or {} %}
+                <tr data-search="{{ (m.target ~ ' ' ~ (m.metric_name or '') ~ ' ' ~ (m.unit or ''))|lower }}">
+                    <td>
+                        <a href="/targets/detail?target={{ m.target|urlencode }}" class="fw-semibold text-decoration-none">
+                            {{ m.target }}
+                        </a>
+                        {% if met.is_preferred_unit and m.unit == 'uM' %}
+                        <span class="badge bg-info-subtle text-info-emphasis ms-1" title="Preferred molar unit">&micro;M preferred</span>
+                        {% endif %}
+                    </td>
+                    <td class="small">
+                        <span class="badge bg-secondary">{{ m.metric_name or m.assay_type }}</span>
+                        <span class="font-monospace ms-1">{{ m.unit }}</span>
+                    </td>
+                    <td class="text-end small">
+                        {{ "{:,}".format(met.n_samples or 0) }}
+                        <span class="text-muted">({{ met.n_train or '—' }}/{{ met.n_test or '—' }})</span>
+                    </td>
+                    <td class="text-end font-monospace small">
+                        <strong>{{ "%.3f"|format(h.r2) if h.r2 is not none else '—' }}</strong>
+                        {% if ci.r2 %}<span class="text-muted">[{{ "%.2f"|format(ci.r2[0]) }}, {{ "%.2f"|format(ci.r2[1]) }}]</span>{% endif %}
+                    </td>
+                    <td class="text-end font-monospace small">
+                        {{ "%.3f"|format(h.spearman_r) if h.spearman_r is not none else '—' }}
+                    </td>
+                    <td class="text-end font-monospace small">
+                        {{ "%.3f"|format(h.rmse) if h.rmse is not none else '—' }}
+                    </td>
+                    <td class="text-end font-monospace small text-muted">
+                        {{ "%.3f"|format(yr.mean_r2) if yr.mean_r2 is not none else '—' }}
+                    </td>
+                    <td class="text-end font-monospace small text-muted">
+                        {{ "%.2f"|format(ad.threshold) if ad.threshold is not none else '—' }}
+                    </td>
+                    <td class="text-end text-nowrap">
+                        <button type="button" class="btn btn-sm btn-gradient py-0 px-2 select-model-btn"
+                                data-model-id="{{ m.model_id }}">Predict</button>
+                        <a href="/models/{{ m.model_id }}/dataset" class="btn btn-sm btn-outline-secondary py-0 px-2">Audit</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% else %}
+<div class="card p-5 text-center">
+    <h2 class="h5 fw-bold mb-2">No Organism Regression Models Currently Meet the Reliability Gate (R&sup2; &ge; 0.50)</h2>
+    <p class="text-muted small mb-3">
+        Organism-specific default XGBoost regression models are only exposed once they pass strict
+        40% CD-HIT cluster-aware holdout validation (R&sup2; &ge; 0.50, 95% bootstrap CI lower bound &ge; 0.10,
+        y-randomization mean R&sup2; &le; 0.10, and null test <em>p</em> &lt; 0.05).
+    </p>
+    {% if report_summary %}
+    <p class="small text-muted mb-0">
+        Last training run evaluated <strong>{{ report_summary.trained }}</strong> unit-pure, metric-pure cohorts
+        across <strong>{{ report_summary.grouping_mechanism }}</strong> clusters
+        (median holdout R&sup2; = {{ "%.3f"|format(report_summary.median_r2) if report_summary.median_r2 is not none else '—' }},
+        max holdout R&sup2; = {{ "%.3f"|format(report_summary.max_r2) if report_summary.max_r2 is not none else '—' }}).
+    </p>
+    {% endif %}
+</div>
+{% endif %}
+
+<script>
+(function () {
+    const modelsData = {{ models_json | safe }};
+    if (!modelsData || !modelsData.length) return;
+
+    const byId = {};
+    modelsData.forEach(m => { byId[m.model_id] = m; });
+
+    const selectEl = document.getElementById("reg-model-select");
+    const formEl = document.getElementById("target-reg-form");
+    const seqEl = document.getElementById("reg-peptides");
+    const errEl = document.getElementById("reg-error");
+    const spinEl = document.getElementById("reg-spinner");
+    const resultsCard = document.getElementById("reg-results-card");
+    const resultsBody = document.getElementById("reg-results-body");
+    const resultsMeta = document.getElementById("reg-results-meta");
+    let lastPayload = null;
+
+    function fmt(v, d = 3) {
+        return (v === null || v === undefined || Number.isNaN(Number(v))) ? "—" : Number(v).toFixed(d);
+    }
+
+    function esc(s) {
+        const div = document.createElement("div");
+        div.textContent = s == null ? "" : String(s);
+        return div.innerHTML;
+    }
+
+    function renderSelectedModel(modelId) {
+        const m = byId[modelId] || modelsData[0];
+        if (!m) return;
+        const met = m.metrics || {};
+        const h = met.holdout || {};
+        const ci = met.holdout_ci95 || {};
+        const cv = met.cv || {};
+        const yr = met.y_randomization || {};
+        const nc = (met.null_comparison || {}).r2 || {};
+        const ad = met.applicability_domain || {};
+
+        document.getElementById("sm-title").textContent = `${m.target} — ${m.metric_name || m.assay_type} (${m.unit || ""})`;
+        document.getElementById("sm-subtitle").textContent =
+            `XGBoost default regression • ${met.grouping_mechanism || "40% CD-HIT"} (${met.n_clusters || "—"} clusters) • n=${met.n_samples || "—"} (${met.n_train || "—"} train / ${met.n_test || "—"} holdout)`;
+
+        const ciR2 = ci.r2 ? ` [${fmt(ci.r2[0], 3)}, ${fmt(ci.r2[1], 3)}]` : "";
+        const ciSp = ci.spearman_r ? ` [${fmt(ci.spearman_r[0], 3)}, ${fmt(ci.spearman_r[1], 3)}]` : "";
+        const pVal = nc.primary_pvalue != null ? (nc.primary_pvalue < 0.001 ? Number(nc.primary_pvalue).toExponential(1) : fmt(nc.primary_pvalue, 4)) : "—";
+
+        document.getElementById("sm-metrics-body").innerHTML = `
+            <tr><td class="text-muted">Holdout R² (95% bootstrap CI)</td><td class="text-end fw-bold font-monospace">${fmt(h.r2)}${ciR2}</td></tr>
+            <tr><td class="text-muted">Holdout Spearman ρ (95% CI)</td><td class="text-end font-monospace">${fmt(h.spearman_r)}${ciSp}</td></tr>
+            <tr><td class="text-muted">Pearson r / Lin's CCC</td><td class="text-end font-monospace">${fmt(h.pearson_r)} / ${fmt(h.ccc)}</td></tr>
+            <tr><td class="text-muted">Holdout RMSE / MAE (log10)</td><td class="text-end font-monospace">${fmt(h.rmse)} / ${fmt(h.mae)}</td></tr>
+            <tr><td class="text-muted">5-Fold Cluster CV R²</td><td class="text-end font-monospace">${fmt(cv.r2_mean)} ± ${fmt(cv.r2_std)}</td></tr>
+            <tr><td class="text-muted">y-Randomization R² (null p)</td><td class="text-end font-monospace">${fmt(yr.mean_r2)} (${nc.primary_test || "null"} p=${pVal})</td></tr>
+        `;
+
+        document.getElementById("sm-ad-box").innerHTML = `
+            <div class="fw-semibold mb-1">Domain of Applicability (Standardized ${ad.k || 5}-NN Distance)</div>
+            <div>Threshold (&mu; + 3&sigma;): <strong class="font-monospace">${fmt(ad.threshold, 3)}</strong>
+            &nbsp;|&nbsp; Training &mu; &plusmn; &sigma;: <span class="font-monospace">${fmt(ad.training_mean_distance, 3)} &plusmn; ${fmt(ad.training_std_distance, 3)}</span></div>
+        `;
+
+        document.getElementById("sm-target-link").href = "/targets/detail?target=" + encodeURIComponent(m.target || "");
+        document.getElementById("sm-dataset-link").href = "/models/" + m.model_id + "/dataset";
+    }
+
+    selectEl.addEventListener("change", () => renderSelectedModel(selectEl.value));
+    renderSelectedModel(selectEl.value);
+
+    document.getElementById("reg-example-btn").addEventListener("click", () => {
+        seqEl.value = ">magainin-2\nGIGKFLHSAKKFGKAFVGEIMNS\n>indolicidin\nILPWKWPWWPWRR\n>melittin\nGIGAVLKVLTTGLPALISWIKRKRQQ";
+    });
+
+    document.querySelectorAll(".select-model-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            selectEl.value = btn.dataset.modelId;
+            renderSelectedModel(selectEl.value);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+        });
+    });
+
+    const filterInput = document.getElementById("reg-catalog-filter");
+    if (filterInput) {
+        filterInput.addEventListener("input", () => {
+            const needle = filterInput.value.trim().toLowerCase();
+            document.querySelectorAll("#reg-catalog-table tbody tr").forEach(tr => {
+                tr.style.display = (!needle || (tr.dataset.search || "").includes(needle)) ? "" : "none";
+            });
+        });
+    }
+
+    formEl.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        errEl.classList.add("d-none");
+        spinEl.classList.remove("d-none");
+        try {
+            const resp = await fetch("/targets/models/predict", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ model_id: selectEl.value, sequences: seqEl.value }),
+            });
+            const data = await resp.json();
+            if (!resp.ok) {
+                throw new Error(data.detail || "Prediction failed.");
+            }
+            lastPayload = data;
+            resultsMeta.textContent = `${data.model.target} — ${data.model.metric_name} (${data.model.unit}) | ${data.results.length} sequence(s) scored`;
+            resultsBody.innerHTML = data.results.map((r, idx) => {
+                if (r.error) {
+                    return `<tr>
+                        <td class="small text-muted">${idx + 1}</td>
+                        <td>${esc(r.peptide_name)}</td>
+                        <td class="font-monospace small text-break">${esc(r.sequence)}</td>
+                        <td colspan="4"><span class="badge bg-danger-subtle text-danger">${esc(r.error)}</span></td>
+                    </tr>`;
+                }
+                const rawStr = r.raw_value != null ? `${Number(r.raw_value).toPrecision(3)} ${esc(r.unit || "")}` : "—";
+                const potStr = r.potency != null
+                    ? `${fmt(r.potency, 2)}` + (r.potency_note === "mw_derived" ? ` <span class="text-muted small">(MW)</span>` : "")
+                    : "—";
+                let adBadge = `<span class="text-muted small">—</span>`;
+                if (r.in_domain === true) {
+                    adBadge = `<span class="badge bg-success-subtle text-success-emphasis">In domain</span>`;
+                } else if (r.in_domain === false) {
+                    adBadge = `<span class="badge bg-warning text-dark">⚠ Outside domain</span>`;
+                }
+                const distStr = (r.ad_distance != null && r.ad_threshold != null)
+                    ? `${fmt(r.ad_distance, 2)} / ${fmt(r.ad_threshold, 2)}`
+                    : "—";
+                return `<tr>
+                    <td class="small text-muted">${idx + 1}</td>
+                    <td>${esc(r.peptide_name)}</td>
+                    <td class="font-monospace small text-break">${esc(r.sequence)}</td>
+                    <td class="text-end fw-bold font-monospace">${rawStr}</td>
+                    <td class="text-end font-monospace">${potStr}</td>
+                    <td>${adBadge}</td>
+                    <td class="text-end font-monospace small text-muted">${distStr}</td>
+                </tr>`;
+            }).join("");
+            resultsCard.classList.remove("d-none");
+        } catch (err) {
+            errEl.textContent = err.message || String(err);
+            errEl.classList.remove("d-none");
+        } finally {
+            spinEl.classList.add("d-none");
+        }
+    });
+
+    document.getElementById("reg-dl-json").addEventListener("click", () => {
+        if (!lastPayload) return;
+        const blob = new Blob([JSON.stringify(lastPayload, null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "sample_target_potency_predictions.json";
+        a.click();
+    });
+
+    document.getElementById("reg-dl-csv").addEventListener("click", () => {
+        if (!lastPayload) return;
+        const header = ["peptide_name", "sequence", "raw_value", "unit", "potency_neg_log10_M", "predicted_neg_log10_unit", "in_domain", "ad_distance", "ad_threshold", "error"];
+        const lines = [header.join(",")];
+        lastPayload.results.forEach(r => {
+            const vals = [r.peptide_name, r.sequence, r.raw_value ?? "", r.unit ?? "", r.potency ?? "", r.value ?? "", r.in_domain ?? "", r.ad_distance ?? "", r.ad_threshold ?? "", r.error ?? ""];
+            lines.push(vals.map(v => `"${String(v).replace(/"/g, '""')}"`).join(","));
+        });
+        const blob = new Blob([lines.join("\n") + "\n"], { type: "text/csv" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "sample_target_potency_predictions.csv";
+        a.click();
+    });
+})();
+</script>
+{% endblock %}

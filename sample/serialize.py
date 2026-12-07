@@ -416,6 +416,16 @@ def load_sql_database(final_dataset_csv: str, db_path: str = "data/sample.db") -
                     act_val = act.get("value_lower")
                     act_unit = act.get("activity_unit")
 
+                    # The raw `target_group` this extraction wrote used to be stored verbatim,
+                    # unlike the DBAASP path below (~line 540), which never stores an LLM's own
+                    # guess at all and always defers to infer_activity_group(). See
+                    # reconcile_activity_group's own docstring for what that gap cost (measured
+                    # directly: 11,729 of 204,370 stored activities) and why the fix only ever
+                    # upgrades a vague group, never downgrades a specific one.
+                    from sample.nlp import reconcile_activity_group
+
+                    act_group = reconcile_activity_group(act_group, target_org or "", act_type or "")
+
                     if act_group or target_org or act_val is not None:
                         try:
                             conc = _concentration(target_id, act_val, act_unit)
@@ -571,12 +581,13 @@ def load_sql_database(final_dataset_csv: str, db_path: str = "data/sample.db") -
     # anywhere from under a second to tens of seconds, and with no output between them a stalled
     # run and a merely slow one look identical from the terminal.
     phases: List[Tuple[str, Callable[[], None]]] = [
-        ("Peptide overrides", lambda: _apply_peptide_overrides(cursor)),
         ("Bibliography", lambda: _load_bibliography(cursor)),
         ("Peptide names + topology", lambda: (_load_peptide_names(cursor, seq_to_id),
                                                _load_topology(cursor, seq_to_id))),
         ("Chemical modifications", lambda: _load_modifications(cursor, seq_to_id)),
         ("Source organisms", lambda: _load_source_organisms(cursor, seq_to_id)),
+        ("Peptide & activity overrides", lambda: (_apply_peptide_overrides(cursor),
+                                                  _apply_activity_overrides(cursor))),
         ("Cross-references", lambda: _load_cross_references(cursor, seq_to_id)),
         ("GO terms + families + bioactivity",
          lambda: (_load_gene_ontology(cursor, seq_to_id), _load_families(cursor),
@@ -661,6 +672,13 @@ def _apply_peptide_overrides(cursor: sqlite3.Cursor) -> int:
     skipped_field = 0
     skipped_missing = 0
     for entry_id, field, value in rows:
+        if field == "__deleted__" and str(value) == "1":
+            cursor.execute("DELETE FROM peptides WHERE entry_id = ?", (entry_id,))
+            if cursor.rowcount:
+                applied += 1
+            else:
+                skipped_missing += 1
+            continue
         if field not in EDITABLE_PEPTIDE_FIELDS:
             # Only reachable if EDITABLE_PEPTIDE_FIELDS was narrowed after the row was written --
             # the admin form already refuses to write anything outside it.
@@ -677,6 +695,103 @@ def _apply_peptide_overrides(cursor: sqlite3.Cursor) -> int:
                   if skipped_missing else "")
                + (f" ({skipped_field} skipped: field no longer editable)"
                   if skipped_field else "") + ".")
+    return applied
+
+
+def _apply_activity_overrides(cursor: sqlite3.Cursor) -> int:
+    """
+    Reapplies durable admin corrections (and deletions) onto the rebuilt ``activities`` table.
+
+    Matches both ``id`` and ``entry_id`` so an auto-increment id that shifted to a different
+    peptide after a rebuild is skipped rather than silently mutating an unrelated row.
+    """
+    from sample.config import EDITABLE_ACTIVITY_FIELDS
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS activity_overrides (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry_id TEXT NOT NULL,
+        activity_id INTEGER NOT NULL,
+        field TEXT NOT NULL,
+        value TEXT,
+        admin_username TEXT,
+        changed_at TEXT,
+        UNIQUE(activity_id, field)
+    );
+    """)
+
+    cursor.execute("SELECT entry_id, activity_id, field, value FROM activity_overrides")
+    rows = cursor.fetchall()
+    if not rows:
+        return 0
+
+    applied = 0
+    skipped = 0
+    touched_conc: set = set()
+    for entry_id, activity_id, field, value in rows:
+        if field == "__deleted__" and str(value) == "1":
+            cursor.execute(
+                "DELETE FROM activities WHERE id = ? AND entry_id = ?",
+                (int(activity_id), entry_id),
+            )
+            if cursor.rowcount:
+                applied += 1
+            else:
+                skipped += 1
+            continue
+        if field not in EDITABLE_ACTIVITY_FIELDS:
+            skipped += 1
+            continue
+        cast_val: Any = value
+        if field == "value":
+            if value is None or str(value).strip() == "":
+                cast_val = None
+            else:
+                try:
+                    cast_val = float(value)
+                except ValueError:
+                    skipped += 1
+                    continue
+        cursor.execute(
+            f"UPDATE activities SET {field} = ? WHERE id = ? AND entry_id = ?",
+            (cast_val, int(activity_id), entry_id),
+        )
+        if cursor.rowcount:
+            applied += 1
+            if field in ("value", "unit"):
+                touched_conc.add((entry_id, int(activity_id)))
+        else:
+            skipped += 1
+
+    if touched_conc:
+        from sample.concentration import concentration_conversions
+
+        for entry_id, activity_id in touched_conc:
+            row = cursor.execute(
+                "SELECT a.value, a.unit, d.molecular_weight "
+                "FROM activities a LEFT JOIN descriptors d ON d.entry_id = a.entry_id "
+                "WHERE a.id = ? AND a.entry_id = ?",
+                (activity_id, entry_id),
+            ).fetchone()
+            if not row:
+                continue
+            val, unit, mw = row
+            mM = ug = pot = None
+            if val is not None and unit:
+                try:
+                    conv = concentration_conversions(float(val), unit, mw)
+                    mM, ug, pot = conv["mM"], conv["ug_ml"], conv["potency"]
+                except Exception:
+                    pass
+            cursor.execute(
+                "UPDATE activities SET value_mM = ?, value_ug_ml = ?, potency = ? WHERE id = ?",
+                (mM, ug, pot, activity_id),
+            )
+
+    logger.info(
+        f"Reapplied {applied} admin activity override(s)"
+        + (f" ({skipped} skipped)" if skipped else "") + "."
+    )
     return applied
 
 

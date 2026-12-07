@@ -79,6 +79,55 @@ SOURCE_DATABASES: List[Dict[str, str]] = [
      "url": "https://dbaasp.org/"},
 ]
 
+#: The funding organizations and institutional partners displayed on the About page.
+SPONSORS: List[Dict[str, str]] = [
+    {
+        "name": "CNPq",
+        "full_name": "Conselho Nacional de Desenvolvimento Científico e Tecnológico",
+        "country": "Brazil",
+        "role": "Federal Research Agency",
+        "logo": "/static/img/logos/cnpq.svg",
+        "url": "https://www.gov.br/cnpq",
+        "desc": "Public agency under the Ministry of Science, Technology and Innovation dedicated to promoting scientific and technological research and training in Brazil.",
+    },
+    {
+        "name": "CAPES",
+        "full_name": "Coordenação de Aperfeiçoamento de Pessoal de Nível Superior",
+        "country": "Brazil",
+        "role": "Ministry of Education",
+        "logo": "/static/img/logos/capes.svg",
+        "url": "https://www.gov.br/capes",
+        "desc": "Brazilian foundation responsible for quality assurance, evaluation, and expansion of graduate-level research programs and fellowships.",
+    },
+    {
+        "name": "ACTS",
+        "full_name": "African Centre for Technology Studies",
+        "country": "Pan-African",
+        "role": "Intergovernmental Policy Research",
+        "logo": "/static/img/logos/acts.webp",
+        "url": "https://acts-net.org",
+        "desc": "Pioneering intergovernmental research think tank harnessing science, technology, and innovation for sustainable and equitable development.",
+    },
+    {
+        "name": "Lacuna Fund",
+        "full_name": "Lacuna Fund",
+        "country": "Global",
+        "role": "Equitable Machine Learning",
+        "logo": "/static/img/logos/lacuna_fund.png",
+        "url": "https://lacunafund.org",
+        "desc": "The world's first collaborative effort providing open data resources for equitable machine learning in low- and middle-income contexts.",
+    },
+    {
+        "name": "Wellcome Trust",
+        "full_name": "Wellcome Trust",
+        "country": "United Kingdom",
+        "role": "Global Biomedical Foundation",
+        "logo": "/static/img/logos/wellcome.svg",
+        "url": "https://wellcome.org",
+        "desc": "Global charitable foundation supporting discovery research into life, health, well-being, and novel antimicrobial therapeutics.",
+    },
+]
+
 _VALID_FASTA_SEQUENCE = re.compile(r"^[A-Z*-]+$")
 
 
@@ -232,6 +281,79 @@ def init_blast_database() -> str:
         logger.error(f"makeblastdb failed: {e}")
         return ""
     return db_path
+
+
+def current_user(request: Any) -> Optional[Dict[str, Any]]:
+    """
+    Resolves the signed-in, administrator-approved contributor from the ``sample_user`` cookie.
+
+    :param request: Incoming FastAPI/Starlette request.
+    :returns: Dict with ``username``, ``full_name``, ``institution``, ``email``, ``role``,
+        ``is_admin``, ``must_change_password``, ``kind='user'``, or ``None``.
+    """
+    from sample import users as users_mod
+    from sample.engine import session_scope
+
+    token = request.cookies.get(users_mod.USER_SESSION_COOKIE, "")
+    if not token:
+        return None
+    try:
+        users_mod.ensure_contributor_schema()
+        with session_scope() as session:
+            user = users_mod.user_for_token(session, token)
+            if user is None:
+                return None
+            role = (getattr(user, "role", None) or "contributor").strip().lower()
+            return {
+                "kind": "user",
+                "username": user.username,
+                "full_name": user.full_name,
+                "institution": user.institution,
+                "email": user.email,
+                "role": role,
+                "is_admin": role == "admin",
+                "must_change_password": bool(getattr(user, "must_change_password", 0)),
+            }
+    except Exception as e:
+        logger.debug(f"Could not verify contributor session: {e}")
+        return None
+
+
+def current_contributor(request: Any) -> Optional[Dict[str, Any]]:
+    """
+    Returns the active identity permitted to submit peptides, activities, or research PDFs:
+    either an administrator-approved contributor account or a signed-in administrator.
+    """
+    user = current_user(request)
+    if user is not None:
+        return user
+
+    from sample import admin as admin_mod
+    from sample import users as users_mod
+    from sample.engine import session_scope
+
+    admin_token = request.cookies.get(admin_mod.SESSION_COOKIE, "")
+    if not admin_token:
+        return None
+    try:
+        users_mod.ensure_contributor_schema()
+        with session_scope() as session:
+            adm = admin_mod.admin_for_token(session, admin_token)
+            if adm is None:
+                return None
+            return {
+                "kind": "admin",
+                "username": adm.username,
+                "full_name": adm.full_name or adm.username,
+                "institution": "sAMPle Administration",
+                "email": adm.email or "",
+                "role": "admin",
+                "is_admin": True,
+                "must_change_password": bool(getattr(adm, "must_change_password", 0)),
+            }
+    except Exception as e:
+        logger.debug(f"Could not verify admin session for contributor access: {e}")
+        return None
 
 
 def run_blast_search(query_seq: str, db_path: str, max_hits: int = 50) -> List[Dict[str, Any]]:

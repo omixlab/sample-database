@@ -1,0 +1,133 @@
+{
+  "type": "object",
+  "required": [
+    "peptides"
+  ],
+  "properties": {
+    "peptides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "reasoning",
+          "peptide_name",
+          "peptide_sequence",
+          "peptide_sequence_raw",
+          "peptide_sequence_3_letter"
+        ],
+        "properties": {
+          "reasoning": {
+            "type": "string",
+            "description": "Step-by-step reasoning explaining how this peptide and its activities were identified from the text."
+          },
+          "context": {
+            "type": ["string", "null"],
+            "description": "The exact text slice used to verify the peptide sequence or name."
+          },
+          "peptide_name": {
+            "type": "string"
+          },
+          "peptide_sequence_raw": {
+            "type": ["string", "null"],
+            "description": "The verbatim sequence found in the text."
+          },
+          "peptide_sequence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Standardized 1-letter uppercase format."
+          },
+          "peptide_sequence_3_letter": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Standardized IUPAC 3-letter hyphenated format (e.g., Ala-Leu-Phe)."
+          },
+          "biological_activities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "activity_type",
+                "target_organism"
+              ],
+              "properties": {
+                "context": {
+                  "type": ["string", "null"],
+                  "description": "The exact text slice used to verify this biological activity."
+                },
+                "activity_group": {
+                  "type": "string",
+                  "enum": [
+                    "antibacterial",
+                    "antifungal",
+                    "antiviral",
+                    "antiparasitic",
+                    "anticancer",
+                    "other"
+                  ]
+                },
+                "target_organism": {
+                  "type": "string"
+                },
+                "activity_type": {
+                  "type": "string",
+                  "enum": [
+                    "MIC",
+                    "IC50",
+                    "EC50",
+                    "Growth Inhibition",
+                    "MBC",
+                    "MFC",
+                    "Hemolysis",
+                    "Cytotoxicity"
+                  ]
+                },
+                "operator": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    ">",
+                    "<",
+                    ">=",
+                    "<=",
+                    "=",
+                    "~",
+                    null
+                  ]
+                },
+                "value_lower": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "value_upper": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "activity_unit": {
+                  "type": "string",
+                  "enum": [
+                    "uM",
+                    "mg/L",
+                    "mg/mL",
+                    "ug/mL",
+                    "nM",
+                    "percentage"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

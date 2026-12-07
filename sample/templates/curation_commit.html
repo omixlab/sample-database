@@ -1,0 +1,157 @@
+{% extends "curation_base.html" %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+    <div>
+        <p class="small mb-1"><a href="/admin/curation" class="text-decoration-none">&larr; Queue</a></p>
+        <h1 class="h4 fw-bold mb-1">Commit the review</h1>
+        <p class="small text-muted mb-0">
+            Corrections are held in a staging database until they are committed. Nothing a
+            visitor or a download can see has changed yet.
+        </p>
+    </div>
+</div>
+
+{% if request.query_params.get('message') %}
+<div class="alert alert-info py-2 small">{{ request.query_params.get('message') }}</div>
+{% endif %}
+
+<div class="row g-3">
+    <div class="col-lg-5">
+        <div class="card p-3 mb-3">
+            <h2 class="h6 fw-bold mb-2">What will be written</h2>
+            <p class="small text-muted mb-2">
+                {{ "{:,}".format(pending|length) }} field{{ "" if pending|length == 1 else "s" }}
+                across {{ "{:,}".format(stats.reviewed) }} record{{ "" if stats.reviewed == 1 else "s" }}.
+            </p>
+            <form method="post" action="/admin/curation/commit" id="commit-form">
+                <button class="btn btn-gradient w-100" type="submit" id="commit-btn"
+                        {% if job.state == 'running' or not pending %}disabled{% endif %}>
+                    <span class="spinner-border spinner-border-sm d-none" id="commit-spinner"
+                          role="status" aria-hidden="true"></span>
+                    <span id="commit-label">
+                        {% if job.state == 'running' %}Commit in progress…
+                        {% elif not pending %}Nothing staged to commit
+                        {% else %}Commit and rebuild the release{% endif %}
+                    </span>
+                </button>
+                <div class="form-check mt-2">
+                    <input class="form-check-input" type="checkbox" value="1"
+                           name="skip_rebuild" id="skip_rebuild">
+                    <label class="form-check-label small text-muted" for="skip_rebuild">
+                        Write to the database only, skip the archive rebuild
+                    </label>
+                </div>
+            </form>
+            <p class="small text-muted mt-2 mb-0">
+                A full commit writes the corrections, re-serializes the per-record archive and
+                rebuilds the Zenodo dump. That takes several minutes; the log on the right
+                reports each stage as it finishes.
+            </p>
+        </div>
+
+        <div class="card p-3">
+            <h2 class="h6 fw-bold mb-2">Staged changes</h2>
+            <div class="table-responsive" style="max-height: 28rem; overflow:auto;">
+                <table class="table table-sm align-middle">
+                    <thead><tr><th>Record</th><th>Field</th><th>Change</th><th>By</th></tr></thead>
+                    <tbody>
+                        {% for p in pending %}
+                        <tr class="small {% if p.missing %}table-warning{% endif %}">
+                            <td class="font-monospace" style="font-size:.72rem;">
+                                <a href="/admin/curation/record/{{ p.entry_id }}" class="text-decoration-none">{{ p.entry_id }}</a>
+                                {% if p.target_kind == 'activity' %}<span class="text-muted">#{{ p.target_id }}</span>{% endif %}
+                            </td>
+                            <td>{{ p.field_label }}</td>
+                            <td class="pipeline-value">
+                                {{ p.release_value or "(empty)" }} &rarr; <strong>{{ p.staged_value or "(empty)" }}</strong>
+                                {% if p.missing %}<br><span class="text-warning">no longer in this release</span>{% endif %}
+                            </td>
+                            <td class="text-muted" style="font-size:.72rem;">{{ p.reviewer }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="4" class="text-center text-muted py-3">Nothing staged.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-7">
+        <div class="card p-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h2 class="h6 fw-bold mb-0">Progress</h2>
+                <span id="job-state" class="badge bg-secondary">{{ job.state }}</span>
+            </div>
+            <div id="job-banner" class="d-none alert py-2 small mb-2"></div>
+            <pre id="job-log" class="small mb-0 p-2 rounded"
+                 style="height: 34rem; overflow:auto; background: var(--bs-tertiary-bg);"
+>{% for line in job.lines %}{{ line }}
+{% endfor %}</pre>
+        </div>
+    </div>
+</div>
+
+<script>
+    (function () {
+        const logEl = document.getElementById("job-log");
+        const stateEl = document.getElementById("job-state");
+        const bannerEl = document.getElementById("job-banner");
+        const btn = document.getElementById("commit-btn");
+        const spinner = document.getElementById("commit-spinner");
+        const label = document.getElementById("commit-label");
+        let offset = {{ job.next_offset if job.next_offset is defined else (job.lines|length) }};
+        let timer = null;
+
+        function render(data) {
+            if (data.lines && data.lines.length) {
+                logEl.textContent += data.lines.join("\n") + "\n";
+                logEl.scrollTop = logEl.scrollHeight;
+            }
+            offset = data.next_offset;
+            stateEl.textContent = data.state + (data.elapsed ? ` · ${data.elapsed}s` : "");
+            stateEl.className = "badge " + ({
+                running: "bg-primary", done: "bg-success", failed: "bg-danger"
+            }[data.state] || "bg-secondary");
+
+            const running = data.state === "running";
+            spinner.classList.toggle("d-none", !running);
+            btn.disabled = running;
+            if (running) {
+                label.textContent = "Commit in progress…";
+            } else if (data.state === "done") {
+                label.textContent = "Commit again";
+                bannerEl.className = "alert alert-success py-2 small mb-2";
+                bannerEl.textContent = "Finished. The database and the release archives now "
+                    + "carry the corrections.";
+                bannerEl.classList.remove("d-none");
+                stop();
+            } else if (data.state === "failed") {
+                label.textContent = "Retry the commit";
+                bannerEl.className = "alert alert-danger py-2 small mb-2";
+                bannerEl.textContent = "Failed: " + (data.error || "see the log above.");
+                bannerEl.classList.remove("d-none");
+                stop();
+            }
+        }
+
+        async function poll() {
+            try {
+                const response = await fetch(`/admin/curation/commit/status?offset=${offset}`);
+                if (response.ok) render(await response.json());
+            } catch (e) { /* a dropped poll is retried on the next tick */ }
+        }
+        function start() { if (!timer) timer = setInterval(poll, 1000); }
+        function stop() { clearInterval(timer); timer = null; }
+
+        document.getElementById("commit-form").addEventListener("submit", () => {
+            spinner.classList.remove("d-none");
+            label.textContent = "Starting…";
+            btn.disabled = true;
+            // The POST redirects back here; polling resumes on the fresh page.
+        });
+
+        if ("{{ job.state }}" === "running") start(); else poll();
+    })();
+</script>
+{% endblock %}

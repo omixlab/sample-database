@@ -10,7 +10,7 @@
 > | `data/` (~134 GB) | downloaded corpora, extraction JSON, trained models, release artifacts | `make all`, or the Zenodo archive; layout in [`data/README.md`](data/README.md) |
 > | `paper/figures/`, the rendered PDF | regenerated from the release data | `python paper/generate_dataset_report.py`, then `paper/build_pdf.py` |
 > | `docs/_build/` | Sphinx output | `make docs` |
-> | EDA figures under `sample/static/img/` | written by the exploratory-analysis step; the analytics page shows gaps until then | `make all START_STEP=50 END_STEP=50` |
+> | EDA figures under `sample/static/img/eda/` | written by the exploratory-analysis step; the analytics page shows gaps until then | `make all START_STEP=50 END_STEP=50` |
 > | the Expression Wizard | split out on 2026-11-23 into its own tool, with its own web and CLI interfaces and its own repository | see *Provenance* below |
 >
 > Nothing here is generated. If a command needs an input that is missing, it says so rather than
@@ -28,9 +28,9 @@ patents and structured, provenance-tracked database entries.
 The pipeline parses publications and patent PDFs with a classical-NLP-first, LLM-verified extraction
 engine; computes physicochemical descriptors, protein-language-model embeddings, and 3D structures;
 groups peptides into families; trains and rigorously validates per-task machine-learning models; and
-serves everything through a **FastAPI** dashboard with background prediction jobs. It runs end to
-end from a single `make all`, with each of its 54 steps executed in the conda environment that
-carries exactly its dependencies.
+serves everything through a **FastAPI** dashboard with background prediction jobs and an integrated
+human curation interface. It runs end to end from a single `make all`, with each of its 55 steps
+executed in the conda environment that carries exactly its dependencies.
 
 ---
 
@@ -63,22 +63,18 @@ carries exactly its dependencies.
 6. **Families & search** — Pfam anchoring (`hmmsearch` at gathering threshold) then PepMatch
    near-identity clustering of the remainder; profile HMMs per cluster; and four search modes on the
    dashboard: BLAST, HMMER, PepMatch near-identity, and ESM-2 embedding k-NN.
-7. **Rigorous ML** — **19 served models**: one general antibacterial classifier plus 18
-   pathogen-specific MIC/MBC endpoints, FLAML-searched XGBoost trained by steps 47–48, with
+7. **Rigorous ML** — **1 served model**: the general antibacterial classifier, FLAML-searched
+   XGBoost trained by step 47. 23 pathogen-specific MIC/MBC/IC50 classifiers were also trained
+   (step 48) and passed the same quality gate (ROC-AUC 0.873–0.975) but were withdrawn from
+   service on 2026-11-25 after their calibrated precision proved unreliable at deployment
+   prevalence (see `paper/README.md` §3.9); the withdrawn models live in
+   `data/sample_final_release/models_retired/`. All training uses
    clustering-based train/test splits to prevent analogue leakage, a normality test
    gating Welch's t-test vs Kruskal-Wallis, y-randomization, bootstrap CIs, and separate
    classification/regression quality gates. Every model exposes a **dataset** page with its full
    validation report and train/test peptide split, and a k-NN **applicability-domain** warning at
    prediction time.
-8. **Structure & design tools** — a synthetic-gene **Expression
-   Wizard** — four hosts (*E. coli*, *S. cerevisiae*, *P. pastoris*, human), an optional secretion
-   signal, a His tag, a carrier (Trx/MBP/GST) and a choice of **SUMO or TEV** cleavable linker;
-   codon optimization with CAI banding *and* MPEPE's learned yield model; restriction-site
-   avoidance; whole-construct mRNA folding read over the 5' region (with optional vector 5'-UTR
-   context); N-end-rule half-life of the released peptide; SUMOylation consensus-motif flagging;
-   ColabFold construct folding; a 2D construct map (SVG/PNG/PDF) and GenBank/FASTA export for
-   SnapGene and Benchling — and DSSP secondary structure, Ramachandran, and disorder diagrams on
-   each peptide page.
+8. **Structure & visualization** — DSSP secondary structure, Ramachandran plots with favored/allowed/outlier calls per residue, disorder diagrams, and interactive 3D structure visualization on each peptide page.
 9. **Analysis & prediction tools** — an **ADMET-lite** profile (`admet`: sequence-derived
    physicochemistry + rule flags; hemolysis links to the annotator's live prediction, permeability
    stays an honest gap answered by indexing **CycPeptMPDB**'s ~8,500 cyclic peptides as a source
@@ -87,11 +83,13 @@ carries exactly its dependencies.
    AlgPred2 (AMPlify was retired 2026-08-26 after a sustained upstream crash rate in production) —
    plus Pfam/family, near-identity and family-HMM hits, with circular peptides
    flagged rather than silently scored as linear), a **reference-tool benchmark** (`benchmark`),
-   and an
+   unit-consistent **Biological Targets SAR** reports, and an
    **incremental update** path (`incremental-update` / `update-families`) that places newly
    ingested peptides into the existing family map without renumbering.
-10. **Interactive dashboard** — background prediction jobs (Redis + Celery), a database explorer with
-    per-peptide detail, analytics, an annotator, and external-database cross-links.
+10. **Interactive dashboard & human curation** — background prediction jobs (Redis + Celery), a
+    database explorer with per-peptide detail, Biological Targets SAR view, analytics, an
+    annotator, external-database cross-links, and an authenticated `/admin/curation` review queue
+    for staging and committing human verification of extracted records (`step_53_curate_records`).
 
 ---
 
@@ -104,7 +102,7 @@ Most binaries are supplied by the conda environments below. You only need a base
 * **conda / mamba** — to create the environments.
 * **Poppler** (`sudo apt install poppler-utils`) — PDF rendering during extraction.
 
-BLAST+, HMMER, MAFFT, DSSP (`mkdssp`), and ViennaRNA (`RNAfold`) are installed *into* the
+BLAST+, HMMER, MAFFT, and DSSP (`mkdssp`) are installed *into* the
 environments that use them, not system-wide. ColabFold (`colabfold_batch`, GPU) is optional and only
 needed to (re)generate 3D structures.
 
@@ -119,11 +117,11 @@ Each stage runs in the environment carrying its dependencies and no more. All ar
 | `sample-extraction` | 7–10, 12–19, 33–42 | NLP, LLM, validation, merges, families, harvests |
 | `sample-chem` | 20–32, 44 | RDKit, descriptors, predictors, embeddings, structures, decoys, assembly, SQLite load |
 | `sample-ml` | 11, 43, 45–50 | scikit-learn, xgboost, torch/transformers, plots |
-| `sample-web` | 51 | FastAPI, uvicorn, Celery, BLAST, DSSP |
+| `sample-web` | 53–55 | FastAPI, uvicorn, Celery, BLAST, DSSP |
 | `sample-predictors` | 22–25 (sub-call) | third-party activity predictors |
 | `sample-fold` | 27 (sub-call) | ColabFold structure prediction |
 | `sample-macrel` / `sample-anticp2` / `sample-algpred2` / `sample-toxinpred3` | annotator (sub-call) | one external predictor each, isolated so their conflicting scikit-learn/TensorFlow pins never meet (`sample-amplify` also exists, for the retired AMPlify class kept as a manual reference) |
-| `sample` | 50 (PDF build), all | the union of the above; also builds the paper PDF in step 52, and is required by the docs build and the single-env mode |
+| `sample` | 52 (PDF build), all | the union of the above; also builds the paper PDF in step 52, and is required by the docs build and the single-env mode |
 
 ```bash
 make envs        # creates the pipeline environments and verifies the pins
@@ -293,10 +291,10 @@ The commands, grouped by pipeline phase (the source of truth for flags is always
 | **Serialize, enrich, assemble (22–34)** | `serialize`, `enrich-base`, `enrich-macrel` / `enrich-anticp2` / `enrich-hemopi2` / `enrich-algpred2` (AMPlify retired 2026-08-26), `enrich-frequency-embeddings`, `fold` + `enrich-structures-fallback` (or the monolithic `enrich`, `enrich-esm2`, `enrich-descriptors`), `decoys`, `assembly`, `update-dataset`, `validate-smiles`, `build-embedding-index` |
 | **Harvest & annotate (35–44)** | `build-names`, `build-references`, `build-families`, `build-family-hmms`, `link-bioactivity`, `build-modifications`, `build-source-organisms`, `build-cross-references`, `build-gene-ontology`, `build-go-obo` |
 | **Load & model (45–51)** | `load-sql`, `anomaly-detection`, `train-antibacterial-ml-model`, `train-organism-specific-ml-models` (both FLAML-searched XGBoost, 600s budget, holdout + cross-validation + y-randomization), `benchmark-all`, `eda`, `compare-chemical-spaces` |
-| **Structure & design** | `fold`, `express`, `admet` (sequence-only ADMET-lite profile) |
+| **Structure & design** | `fold`, `admet` (sequence-only ADMET-lite profile) |
 | **Sources & annotation (outside `make all`)** | `import-cycpeptmpdb` (index ~8,500 cyclic peptides, with structural linking to release entries), `build-annotations` (pre-compute the four external predictors + Pfam/family/near-identity/HMM hits per peptide) |
 | **Analysis & maintenance (outside `make all`)** | `update-families` (place new peptides into the existing family map), `incremental-update` (diff a fresh acquisition run against the live release, then place what is new), `train-ml` (the full per-task/per-block matrix, fixed-hyperparameter XGBoost by default or FLAML-searched with the default omitted -- see `--fixed-hyperparameters`), `train-synergy` (peptide-antibiotic synergy, out of scope for the numbered pipeline), `validate-ml`, `benchmark` (a model vs a reference tool on one holdout; `benchmark-all` runs every model with a registered reference tool and is step 49), `build-topology` (cyclic/disulfide topology), `enrich-macrel` / `enrich-anticp2` / `enrich-hemopi2` / `enrich-algpred2` (`make tool-enrich-<name>`: re-run ONE external predictor over the already-enriched dataset, filling in only the peptides missing its result -- not descriptors, not any other predictor, not a full steps-21-27 enrichment re-run; these are also steps 24-27 in the numbered pipeline, `ALL=1` forces a full recompute; AMPlify had the same command until it was retired 2026-08-26), `extract-tables` |
-| **Serve & admin, release (53–54)** | `webserver`, `admin {create,passwd,list,remove,enable,disable}`, `generate-zenodo-dump` |
+| **Curate, serve & release (53–55)** | `curate`, `webserver`, `admin {create,passwd,list,remove,enable,disable}`, `generate-zenodo-dump` |
 
 > `validate-manual-curation` remains as a deprecated alias for `revise`. The command it used to run
 > stamped records as expert-curated without anyone having seen them, and its output was read by no
@@ -383,16 +381,17 @@ comment on `sample.peptide_predictors.EXTERNAL_PREDICTORS`.
 | 50 | `eda` | Exploratory Data Analysis | ml |
 | 51 | `compare-chemical-spaces` | Compare Chemical Spaces | ml |
 | 52 | `generate_dataset_report.py` | Generate Paper Figures and Tables | ml |
-| 53 | `webserver` | Run Webserver | web |
-| 54 | `generate-zenodo-dump` | Generate Zenodo Dump | web |
+| 53 | `curate` | Curate Extracted Records (interactive web review; `SKIP_CURATION=1` skips) | web |
+| 54 | `webserver` | Run Webserver | web |
+| 55 | `generate-zenodo-dump` | Generate Zenodo Dump | web |
 
-Step 54 takes a version. `BUMP=major|minor|patch` raises the release version before building,
+Step 55 takes a version. `BUMP=major|minor|patch` raises the release version before building,
 writing it to `pyproject.toml`, `sample/__init__.py` and `docs/conf.py` together, and names the
-tarball after it (`data/zenodo_dump-v<version>.tar.gz`, with a `.sha256` beside it) so two releases
+tarball after it (`data/sAMPle-version-<version>.tar.gz`, with a `.sha256` beside it) so two releases
 cannot share a filename:
 
 ```bash
-make step_54_generate_zenodo_dump BUMP=minor
+make step_55_generate_zenodo_dump BUMP=minor
 sample-cli generate-zenodo-dump --bump patch --dry-run   # report, write nothing
 ```
 
@@ -400,16 +399,30 @@ The archive **mirrors** the release rather than copying into it: anything no lon
 project is removed, bytecode is never archived, and `models_retired/` is excluded unless
 `--include-retired` is passed. `--dry-run` lists what would leave the archive before it does.
 
-The current archive is **v1.0.0** (built 2026-11-24). Its `MANIFEST.json` records thirteen
-top-level entries totalling **105,043 files and 12.53 GB**, published as the 7.20 GB
-`data/zenodo_dump-v1.0.0.tar.gz` with a `.sha256` beside it; the two largest entries are
-`sample_final_release` (8.50 GB) and `sample_enriched_release` (104,540 files, 2.84 GB). The
-manifest also carries the version, the exclusion patterns, a per-entry file and byte count, and
-every path removed as stale on that build — 208 of them on this one, including the 28 `step_*.sh`
-wrappers for a pipeline that no longer exists. Those per-entry counts are the figures to quote,
-and `MANIFEST.json` is what to diff the unpacked archive against. Because the build mirrors, an archived copy of a
-retired model or a superseded driver script is indistinguishable, to someone whose only copy is the
-archive, from a supported one; that is why `models_retired/` stays out by default.
+The tarball is named `sAMPle-version-<version>.tar.gz` and **unpacks to a directory of the same
+name**, so a download stays self-identifying once it leaves this repository; the build directory
+keeps its own name (`data/zenodo_dump/`).
+
+Every build also renders a **landing page** for the Zenodo record (`sample/zenodo_index.py`):
+a brief overview, the file tree with measured counts and sizes, and an explanation of every entry.
+It is written twice -- `index.html` inside the archive, and
+`data/sAMPle-version-<version>.index.html` beside the tarball, which is the copy to upload, since
+a page readable only after downloading and unpacking 7 GB is not a landing page. It is generated
+from `MANIFEST.json` rather than maintained by hand, so it cannot drift from the archive it
+describes, and the served-model count on it is obtained by counting `flaml.pkl` files rather than
+by being typed. A declared entry with no description makes the build log a warning and appears on
+the page under *Undocumented entries* instead of being silently omitted.
+
+The v1.0.0 archive is thirteen top-level entries, roughly 105,000 files and 12.5 GB, published as
+a ~7.2 GB tarball with a `.sha256` beside it; `sample_final_release` and `sample_enriched_release`
+are the two largest by a wide margin.
+
+**The exact figures are deliberately not repeated here.** `MANIFEST.json` carries the version, the
+exclusion patterns, a per-entry file and byte count, and every path removed as stale on that build;
+`index.html` renders the same thing for a human reader. Both are regenerated on every build, so a
+count copied into this file would be a second version of a generated fact — which is how the `29`
+model count and the `208` stale-file count in earlier drafts of this section came to be wrong. To
+check an unpacked archive is complete, diff it against `MANIFEST.json`.
 
 The pipeline is scoped to antimicrobial (antibacterial) peptide prediction, by instruction -- the
 one case study while the FLAML-searched training path is proved out. `train-ml` (the full
@@ -960,12 +973,12 @@ curl localhost:8000/predict/<job_id>/json
 
 ### Dashboard features
 
-* **ML Models** — browse the **19** models the FLAML rollout (steps 47–48) actually published: a model is
-  offered only when its namespace cleared the quality gate *and* the run recorded it as written, so
-  a rollout that died part-way leaves no half-trained, unthresholded model selectable. Each model
-  links to a **dataset** page showing
-  its full validation report (normality test, cross-validation, bootstrap CI, y-randomization,
-  quality gate) and its exact train/test peptide split. Submit sequences and follow the job by id.
+* **ML Models** — browse the served general antibacterial model published by the FLAML rollout
+  (step 47): a model is offered only when its namespace cleared the quality gate *and* the run
+  recorded it as written, so a rollout that died part-way leaves no half-trained, unthresholded
+  model selectable. Each model links to a **dataset** page showing its full validation report
+  (normality test, cross-validation, bootstrap CI, y-randomization, quality gate) and its exact
+  train/test peptide split. Submit sequences and follow the job by id.
 * **Explore / Datasets** — browse, search, filter, and inspect peptide records; per-peptide detail
   with 2D structure, DSSP secondary structure, a Ramachandran plot with a favored/allowed/outlier
   call per residue, disorder diagrams, families, modifications, cross-references, and citations.
@@ -973,6 +986,12 @@ curl localhost:8000/predict/<job_id>/json
   resolved from the annotator once `build-annotations` has scored the peptide, and permeability left
   as an explicit gap), and the pre-computed **annotation** (four external predictors, Pfam domains,
   near-identity and family-HMM hits, with a caveat shown for circular peptides).
+* **Biological Targets** — browse target organisms, strains and cell lines (`/targets`), rank
+  peptides per target, and generate unit-consistent structure–activity relationship (SAR) reports.
+* **Admin & Curation** — authenticated administration (`/admin`) and human curation review queue
+  (`/admin/curation`) for inspecting sAMPle-extracted records against source documents, staging
+  corrections in `data/curation.db`, and committing verified updates into the release database and
+  archives. Register curator/admin accounts with `make register-user`.
 * **Search** — four modes: **BLAST** (`blastp`), **HMMER** (profile search), **PepMatch**
   near-identity, and **ESM-2 embedding** k-NN.
 * **Analytics** and **External DBs** — dataset analytics and cross-links to the source databases.

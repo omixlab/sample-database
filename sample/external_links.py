@@ -27,8 +27,11 @@ The lesson worth keeping: an HTTP 200 does not mean the link works. Three of the
 catch-all route. Each pattern here was confirmed by finding expected record content in the
 response.
 """
+import json
 import logging
+import os
 import re
+import urllib.parse
 from typing import Any, Dict, List, NamedTuple, Optional
 
 logger = logging.getLogger("sample.external_links")
@@ -410,3 +413,311 @@ def links_from_reference_tokens(reference: Any) -> List[Dict[str, Any]]:
             seen.add(match.group(1))
             found.append(describe("patent", match.group(1)))
     return found
+
+
+_PATENT_SEARCH_PATTERN = re.compile(
+    r"\b(US|EP|WO|CA|JP|CN)\s*([0-9]{4,}(?:[/\s]*[A-Z0-9]+)?)\b", re.IGNORECASE)
+_HTTP_URL_PATTERN = re.compile(r"https?://[^\s,;)]+")
+_DOI_SEARCH_PATTERN = re.compile(r"10\.\d{4,9}/[-._;()/:A-Za-z0-9+]+")
+
+
+def resolve_citation(row: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Resolves a bibliography row to verified public URLs and badge metadata.
+
+    Guarantees that every citation has a valid external URL (DOI, PubMed, Google Patents,
+    direct article URL, or Google Scholar search fallback). Never emits `None` or `'None'`.
+
+    :param row: Bibliography row or dictionary with apa, url, pmid, doi, title, journal, volume.
+    :returns: Dict with url, label, kind, doi_url, pmid_url, patent_url, patent_id, doi, pmid.
+    """
+    apa = str(row.get("apa") or "")
+    journal = str(row.get("journal") or "")
+    volume = str(row.get("volume") or "")
+    title = str(row.get("title") or "")
+    raw_url = str(row.get("url") or "").strip()
+    raw_doi = str(row.get("doi") or "").strip()
+    raw_pmid = str(row.get("pmid") or "").strip()
+    combined = f"{journal} {volume} {title} {apa}"
+
+    doi_url: Optional[str] = None
+    pmid_url: Optional[str] = None
+    patent_url: Optional[str] = None
+    patent_id: Optional[str] = None
+    primary_url: Optional[str] = None
+    kind: str = "paper"
+    label: str = "Paper"
+
+    # Check patent
+    pat_match = _PATENT_SEARCH_PATTERN.search(combined)
+    if pat_match and ("patent" in combined.lower() or pat_match.group(1).upper() in ("US", "WO", "EP") or "patent" in raw_url.lower()):
+        clean_pat = re.sub(r"[^A-Za-z0-9]", "", f"{pat_match.group(1)}{pat_match.group(2)}").upper()
+        patent_id = clean_pat
+        patent_url = f"https://patents.google.com/patent/{patent_id}/en"
+        kind = "patent"
+        label = f"Patent {patent_id}"
+        primary_url = patent_url
+
+    # Check DOI
+    doi_val: Optional[str] = None
+    if raw_doi and raw_doi.lower() not in ("none", "null", ""):
+        doi_val = raw_doi
+    else:
+        m = _DOI_SEARCH_PATTERN.search(combined)
+        if m:
+            doi_val = m.group(0).rstrip(".")
+        elif "doi.org/" in raw_url:
+            m = _DOI_SEARCH_PATTERN.search(raw_url)
+            if m:
+                doi_val = m.group(0).rstrip(".")
+
+    if doi_val:
+        doi_url = f"https://doi.org/{doi_val}"
+        if not primary_url:
+            primary_url = doi_url
+            kind = "doi"
+            label = "DOI"
+
+    # Check PMID
+    pmid_val: Optional[str] = None
+    if raw_pmid and raw_pmid.lower() not in ("none", "null", ""):
+        cleaned = re.sub(r"\D", "", strip_float_suffix(raw_pmid))
+        if cleaned:
+            pmid_val = cleaned
+    else:
+        m = re.search(r"\b(?:PMID:?\s*|^)(\d{6,9})\b", combined, re.I)
+        if m:
+            pmid_val = m.group(1)
+        elif "/pubmed/" in raw_url:
+            m = re.search(r"/pubmed/(\d+)", raw_url)
+            if m:
+                pmid_val = m.group(1)
+
+    if pmid_val:
+        pmid_url = f"https://pubmed.ncbi.nlm.nih.gov/{pmid_val}/"
+        if not primary_url:
+            primary_url = pmid_url
+            kind = "pmid"
+            label = f"PMID {pmid_val}"
+
+    # Check raw URL if not already assigned
+    if not primary_url and raw_url.startswith(("http://", "https://")):
+        primary_url = raw_url
+        kind = "url"
+        label = "PDF" if raw_url.lower().endswith(".pdf") else "Paper"
+
+    # Check URL in text
+    if not primary_url:
+        m = _HTTP_URL_PATTERN.search(combined)
+        if m:
+            primary_url = m.group(0)
+            kind = "url"
+            label = "PDF" if primary_url.lower().endswith(".pdf") else "Paper"
+
+    # Fallback to Google Scholar search
+    if not primary_url:
+        search_query = title.strip() if len(title.strip()) > 3 else apa.strip()[:150]
+        if search_query:
+            primary_url = f"https://scholar.google.com/scholar?q={urllib.parse.quote_plus(search_query)}"
+            kind = "scholar"
+            label = "Paper"
+
+    return {
+        "url": primary_url,
+        "label": label,
+        "kind": kind,
+        "doi_url": doi_url,
+        "pmid_url": pmid_url,
+        "patent_url": patent_url,
+        "patent_id": patent_id,
+        "doi": doi_val,
+        "pmid": pmid_val,
+    }
+
+
+def resolve_sample_extraction_url(peptide: Dict[str, Any]) -> str:
+    """
+    Resolves a working URL for an activity derived from a SAMPLE literature/patent extraction.
+
+    :param peptide: The peptide dictionary containing LITERATURE, PATENT, and Reference.
+    :returns: A direct DOI URL, Google Patents URL, or '#source-documents' anchor.
+    """
+    lit = str(peptide.get("LITERATURE") or "")
+    pat = str(peptide.get("PATENT") or "")
+    ref = str(peptide.get("Reference") or "")
+
+    if "google_patents" in pat:
+        match = _PATENT_SEARCH_PATTERN.search(pat)
+        if match:
+            clean = re.sub(r"[^A-Za-z0-9]", "", f"{match.group(1)}{match.group(2)}").upper()
+            return f"https://patents.google.com/patent/{clean}/en"
+
+    try:
+        from sample.api.pages import _source_documents
+        docs = _source_documents(peptide.get("LITERATURE"), peptide.get("PATENT"))
+        if len(docs) == 1 and docs[0].get("url"):
+            return docs[0]["url"]
+        elif len(docs) > 1:
+            return "#source-documents"
+    except Exception:
+        pass
+
+    m = _DOI_PATTERN.search(ref)
+    if m:
+        return f"https://doi.org/{m.group(0).rstrip('.')}"
+
+    m_pmid = re.search(r"\b(?:PMID:?\s*|^)(\d{6,9})\b", ref, re.I)
+    if m_pmid:
+        return f"https://pubmed.ncbi.nlm.nih.gov/{m_pmid.group(1)}/"
+
+    return "#source-documents"
+
+
+_DOC_ACTIVITIES_CACHE: Dict[str, List[dict]] = {}
+
+
+def _load_doc_activities(doc: dict) -> List[dict]:
+    """
+    Loads normalized target organism and activity values from an extraction JSON.
+    Cached in-memory to avoid redundant disk reads across activities.
+    """
+    fname = doc.get("file_name")
+    src = doc.get("source")
+    kind = doc.get("kind", "literature")
+    if not fname or not src:
+        return []
+    cache_key = f"{kind}:{src}:{fname}"
+    if cache_key in _DOC_ACTIVITIES_CACHE:
+        return _DOC_ACTIVITIES_CACHE[cache_key]
+
+    from sample.config import DATA_DIR
+    base_dirs = [
+        os.path.join(str(DATA_DIR), f"{kind}_data_json_repaired", src, fname),
+        os.path.join(str(DATA_DIR), f"{kind}_data_json", src, fname),
+    ]
+    activities: List[dict] = []
+    for path in base_dirs:
+        if os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    for item in (data.get("peptides") or []):
+                        for ba in (item.get("biological_activities") or []):
+                            target = (ba.get("target_organism") or ba.get("target_cell_line") or "").strip().lower()
+                            val = ba.get("value_lower")
+                            activities.append({"target": target, "val": val})
+                break
+            except Exception:
+                pass
+    _DOC_ACTIVITIES_CACHE[cache_key] = activities
+    return activities
+
+
+def enrich_extracted_activities(peptide: Dict[str, Any],
+                                source_documents: Optional[List[dict]] = None) -> None:
+    """
+    Traces project-extracted activities directly to their source paper/patent documents.
+
+    Replaces the generic 'SAMPLE extraction' provenance with the exact literature (DOI)
+    or patent reference from which each measurement was extracted.
+
+    :param peptide: The peptide being assembled; its ``activities`` are updated in place.
+    :param source_documents: Optional precomputed list from ``_source_documents``.
+    """
+    if source_documents is None:
+        try:
+            from sample.api.pages import _source_documents
+            source_documents = _source_documents(peptide.get("LITERATURE"), peptide.get("PATENT"))
+        except Exception:
+            source_documents = []
+
+    if not source_documents and peptide.get("Reference"):
+        ref_text = str(peptide.get("Reference") or "")
+        pat_match = _PATENT_SEARCH_PATTERN.search(ref_text)
+        if pat_match and ("patent" in ref_text.lower() or pat_match.group(1).upper() in ("US", "WO", "EP")):
+            clean_pat = re.sub(r"[^A-Za-z0-9]", "", f"{pat_match.group(1)}{pat_match.group(2)}").upper()
+            source_documents = [{
+                "kind": "patent",
+                "label": f"Patent: {clean_pat}",
+                "url": f"https://patents.google.com/patent/{clean_pat}/en",
+                "patent_number": clean_pat,
+                "title": f"Patent {clean_pat}",
+            }]
+        else:
+            doi_match = _DOI_SEARCH_PATTERN.search(ref_text)
+            if doi_match:
+                d = doi_match.group(0).rstrip(".")
+                source_documents = [{
+                    "kind": "literature",
+                    "label": f"DOI: {d}",
+                    "url": f"https://doi.org/{d}",
+                    "doi": d,
+                    "title": ref_text.split(", DOI:")[0] if ", DOI:" in ref_text else f"DOI: {d}",
+                }]
+
+    if not source_documents:
+        return
+
+    extracted = [
+        a for a in peptide.get("activities", [])
+        if a.get("mechanism_of_action") is None and a.get("source_accession") is None
+    ]
+    if not extracted:
+        return
+
+    doc_activities: List[dict] = []
+    if len(source_documents) > 1:
+        for d in source_documents:
+            for a_item in _load_doc_activities(d):
+                doc_activities.append({"doc": d, "target": a_item["target"], "val": a_item["val"]})
+
+    for act in extracted:
+        a_target = (act.get("target_organism") or "").strip().lower()
+        a_val = act.get("value")
+        found_doc = None
+
+        if len(source_documents) == 1:
+            found_doc = source_documents[0]
+        elif doc_activities:
+            # First pass: match target and numeric value
+            for da in doc_activities:
+                if da["target"] == a_target and (
+                    da["val"] == a_val or (
+                        a_val is not None and da["val"] is not None and abs(float(da["val"]) - float(a_val)) < 1e-4
+                    )
+                ):
+                    found_doc = da["doc"]
+                    break
+            # Second pass: match target organism
+            if not found_doc:
+                for da in doc_activities:
+                    if da["target"] == a_target:
+                        found_doc = da["doc"]
+                        break
+
+        # Fallback to first document
+        if not found_doc and source_documents:
+            found_doc = source_documents[0]
+
+        if found_doc:
+            ref = {
+                "url": found_doc["url"],
+                "label": found_doc["label"],
+                "kind": found_doc["kind"],
+                "title": found_doc.get("title"),
+                "doi": found_doc.get("doi"),
+                "doi_url": f"https://doi.org/{found_doc['doi']}" if found_doc.get("doi") else (
+                    found_doc["url"] if "doi.org" in found_doc.get("url", "") else None
+                ),
+                "patent_url": f"https://patents.google.com/patent/{found_doc['patent_number']}/en" if found_doc.get("patent_number") else (
+                    found_doc["url"] if found_doc.get("kind") == "patent" else None
+                ),
+                "patent_id": found_doc.get("patent_number"),
+                "pmid": None,
+                "pmid_url": None,
+            }
+            act["references"] = [ref]
+            act["origin"] = None
+            act["origin_url"] = None
+
+

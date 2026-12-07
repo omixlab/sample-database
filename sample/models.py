@@ -410,6 +410,12 @@ class Admin(Base):
     #: "Alice" and "alice" cannot both exist and either spelling signs in.
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: Shown wherever a curator's work is attributed, because "Daniela Peres Martinez" identifies
+    #: a reviewer to a reader of the public page in a way a login name does not. Optional, so
+    #: accounts created before this column existed keep working and fall back to the username.
+    full_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    #: Contact for a curation query. Never published: the public page shows the name only.
+    email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     created_at: Mapped[str] = mapped_column(String(32), nullable=False)
     #: Bumped whenever the password changes, which invalidates that account's outstanding session
     #: cookies: the token carries the value it was signed with. Without it, a password reset after
@@ -419,6 +425,8 @@ class Admin(Base):
     #: Soft disable, so an account can be suspended without losing the audit trail of who made an
     #: edit. A disabled admin cannot sign in.
     is_active: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    #: When 1, the admin signed in with a One-Time Password and must change it before continuing.
+    must_change_password: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
 class PeptideOverride(Base):
@@ -458,9 +466,206 @@ class PeptideOverride(Base):
     )
 
 
+class ActivityOverride(Base):
+    """
+    A manual correction (or deletion) to one `activities` row, made through the admin interface,
+    held durably across pipeline rebuilds just like :class:`PeptideOverride`.
+
+    When ``field == "__deleted__"`` and ``value == "1"``, the activity row was removed by an
+    administrator (for example, a duplicate or misattributed measurement).
+    """
+
+    __tablename__ = "activity_overrides"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    entry_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    activity_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    field: Mapped[str] = mapped_column(String(64), nullable=False)
+    value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    admin_username: Mapped[str] = mapped_column(String(64), nullable=False)
+    changed_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("activity_id", "field", name="uq_activity_override"),
+    )
+
+
+class IssueReport(Base):
+    """
+    A user-submitted report flagging a potential error on a peptide record, its metadata, or a
+    specific biological activity measurement.
+
+    Durable across pipeline rebuilds (like :class:`Admin` and :class:`PeptideOverride`): never
+    dropped by step 46, and created on demand via :func:`sample.engine.create_table`.
+    """
+
+    __tablename__ = "issue_reports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    entry_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    #: ``"record"``, ``"metadata"``, or ``"activity"``.
+    scope: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: ``"comment"``, ``"update"``, ``"remove_activity"``, or ``"remove_peptide"``.
+    action_type: Mapped[str] = mapped_column(String(32), nullable=False, default="update", index=True)
+    #: Specific ``activities.id`` when ``scope == "activity"`` (optional).
+    activity_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    #: Optional field name the reporter flagged (e.g. ``sequence``, ``value``, ``unit``).
+    field_name: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    #: Snapshot of the flagged activity or metadata at submission time so the report stays
+    #: legible even after edits or rebuilds.
+    target_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    suggested_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    reporter_name: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    #: Contact address for follow-up; shown only to authenticated administrators, never publicly.
+    reporter_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    #: ``"open"``, ``"resolved"``, or ``"dismissed"``.
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="open", index=True)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    resolved_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    resolved_at: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    resolution_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class CommunitySubmission(Base):
+    """
+    A user-submitted novel peptide or new biological activity for an existing peptide, staged for
+    administrator review before being published into ``peptides`` / ``activities``.
+
+    Requires provenance (literature/patent reference), submitter name, and institutional
+    affiliation, and survives pipeline rebuilds just like :class:`Admin` and :class:`IssueReport`.
+    """
+
+    __tablename__ = "community_submissions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    #: ``"new_peptide"`` or ``"new_activity"``.
+    submission_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    #: Target peptide id (existing for ``new_activity``; assigned on approval for ``new_peptide``).
+    entry_id: Mapped[Optional[str]] = mapped_column(String(64), index=True, nullable=True)
+    sequence: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    peptide_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    source_organism: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    smiles: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    activity_group: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    target_organism: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    activity_type: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    value: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    unit: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    mechanism_of_action: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    #: Required literature DOI, PMID, patent identifier, or citation.
+    reference: Mapped[str] = mapped_column(Text, nullable=False)
+    #: Normalized DOI extracted/resolved from the submission reference.
+    doi: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    #: Normalized PubMed ID extracted/resolved from the submission reference.
+    pmid: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    #: JSON array of biological activity records (each with its own reference/doi/pmid).
+    activities_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    #: Required contributor full name.
+    submitter_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    #: Required contributor institution / affiliation.
+    submitter_institution: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: Optional email, shown to administrators only.
+    submitter_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    #: Username of the authenticated contributor (or admin) who submitted this record.
+    submitted_by: Mapped[Optional[str]] = mapped_column(String(64), index=True, nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    #: ``"pending"``, ``"approved"``, or ``"rejected"``.
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending", index=True)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    reviewed_at: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    review_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class PdfSubmissionJob(Base):
+    """
+    A user-uploaded PDF routed through sAMPle's full background extraction & refinement pipeline
+    (text/table parsing -> known-peptide search -> LangExtract -> LLM refinement), followed by
+    administrator review and post-approval enrichment (descriptors, 3D structure, domains & family).
+
+    Identified by a URL-safe ``job_id`` so the contributor can bookmark ``/submissions/job/{job_id}``
+    to monitor pipeline stages, read the administrator's response, and jump straight to the existing
+    or newly assigned ``SAMPLE...`` entries.
+    """
+
+    __tablename__ = "pdf_submission_jobs"
+
+    job_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    pdf_path: Mapped[str] = mapped_column(Text, nullable=False)
+    reference: Mapped[str] = mapped_column(Text, nullable=False)
+    doi: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    pmid: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    submitter_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    submitter_institution: Mapped[str] = mapped_column(String(255), nullable=False)
+    submitter_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    #: Username of the authenticated contributor (or admin) who uploaded this PDF.
+    submitted_by: Mapped[Optional[str]] = mapped_column(String(64), index=True, nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    #: ``"queued"``, ``"running"``, ``"awaiting_admin"``, or ``"failed"``.
+    pipeline_status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued", index=True)
+    current_stage: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    #: JSON list of stage progress dicts.
+    stages_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    #: JSON list of refined candidate peptides/activities extracted from the PDF.
+    extracted_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    #: ``"pending"``, ``"approved"``, ``"rejected"``, ``"enriching"``, or ``"completed"``.
+    admin_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending", index=True)
+    #: Response written by the administrator and displayed on the user's status link.
+    admin_response: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    reviewed_at: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    #: JSON list describing each published peptide (existing_entry vs new_entry, entry_id, enrichment).
+    outcomes_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    #: ``"idle"``, ``"running"``, ``"completed"``, or ``"failed"``.
+    enrichment_status: Mapped[str] = mapped_column(String(32), nullable=False, default="idle")
+    #: When 1, the extraction pipeline ignores any cached result for this PDF's checksum and
+    #: re-runs every stage. Persisted on the job rather than passed as an argument because the
+    #: pipeline executes in a separate subprocess that only receives the job id.
+    bypass_cache: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class ContributorUser(Base):
+    """
+    A registered contributor account permitted to submit novel peptides, biological activities,
+    and research PDFs once approved by an administrator.
+
+    Durable across pipeline rebuilds (like :class:`Admin` and :class:`CommunitySubmission`): never
+    dropped by step 46, and created on demand via :func:`sample.engine.create_table`.
+    """
+
+    __tablename__ = "contributor_users"
+
+    username: Mapped[str] = mapped_column(String(64), primary_key=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    institution: Mapped[str] = mapped_column(String(255), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    research_interest: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    #: ``"pending"``, ``"approved"``, ``"rejected"``, or ``"suspended"``.
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending", index=True)
+    #: ``"contributor"`` or ``"admin"``. Only users with ``role == "admin"`` see admin tools.
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="contributor", index=True)
+    #: 1 once the user clicks the email activation link (or is manually approved by an admin).
+    email_verified: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: When 1, the user's password was reset to a One-Time Password and must be changed on login.
+    must_change_password: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: Incremented on password change, rejection, or suspension to immediately invalidate cookies.
+    token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    reviewed_at: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    review_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
 #: Every entity, in dependency order -- useful for creating or dropping the schema wholesale.
 ALL_MODELS = (
     Peptide, Descriptor, Activity, Paper, PeptideReference, BibliographyEntry,
     PeptideBibliography, ActivityReference, PeptideName, PeptideFamily, PeptideTopology,
     Bioactivity, PeptideBioactivity, PeptideModification, PeptideGOTerm, Admin, PeptideOverride,
+    ActivityOverride, IssueReport, CommunitySubmission, PdfSubmissionJob, ContributorUser,
 )

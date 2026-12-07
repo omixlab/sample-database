@@ -1,0 +1,209 @@
+{
+  "type": "object",
+  "required": [
+    "peptides"
+  ],
+  "properties": {
+    "metadata": {
+      "type": "object"
+    },
+    "peptides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "peptide_sequence",
+          "peptide_name",
+          "biological_activities"
+        ],
+        "properties": {
+          "peptide_sequence": {
+            "type": "string"
+          },
+          "peptide_name": {
+            "type": "string"
+          },
+          "peptide_sequence_1letter": {
+            "type": "string"
+          },
+          "peptide_sequence_3letter": {
+            "type": "string"
+          },
+          "peptide_sequence_helm": {
+            "type": "string"
+          },
+          "peptide_sequence_SMILES_format": {
+            "type": "string"
+          },
+          "database_cross_reference": {
+            "type": "array"
+          },
+          "context": {
+            "type": "string"
+          },
+          "document_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "object"
+          },
+          "biological_activities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "activity_type",
+                "activity_unit",
+                "value_lower"
+              ],
+              "properties": {
+                "activity_type": {
+                  "enum": [
+                    "Bactericidal",
+                    "Biofilm Inhibition",
+                    "CC50",
+                    "CC90",
+                    "Cytotoxicity",
+                    "EC50",
+                    "EC90",
+                    "ED50",
+                    "ED90",
+                    "FIC",
+                    "GI50",
+                    "Growth Inhibition",
+                    "HC50",
+                    "Hemolysis",
+                    "IC50",
+                    "IC90",
+                    "LC50",
+                    "LD50",
+                    "LD90",
+                    "MBC",
+                    "MBC50",
+                    "MBC90",
+                    "MBEC",
+                    "MBIC",
+                    "MFC",
+                    "MHC",
+                    "MIC",
+                    "MIC100",
+                    "MIC50",
+                    "MIC80",
+                    "MIC90",
+                    "MLC",
+                    "Membrane Permeabilization",
+                    "TC50",
+                    "TD50",
+                    "ZOI"
+                  ]
+                },
+                "activity_unit": {
+                  "enum": [
+                    "%",
+                    "CFU/mL",
+                    "IU",
+                    "M",
+                    "U",
+                    "U/mL",
+                    "cm",
+                    "g/L",
+                    "g/kg",
+                    "log10 CFU/mL",
+                    "mM",
+                    "mU",
+                    "mg/L",
+                    "mg/kg",
+                    "mg/mL",
+                    "mm",
+                    "mmol/L",
+                    "mol/L",
+                    "nM",
+                    "ng/mL",
+                    "nmol/L",
+                    "pM",
+                    "pg/mL",
+                    "uM",
+                    "ug/kg",
+                    "ug/mL",
+                    "umol/L"
+                  ]
+                },
+                "value_raw_unit": {
+                  "enum": [
+                    "%",
+                    "CFU/mL",
+                    "IU",
+                    "M",
+                    "U",
+                    "U/mL",
+                    "cm",
+                    "g/L",
+                    "g/kg",
+                    "log10 CFU/mL",
+                    "mM",
+                    "mU",
+                    "mg/L",
+                    "mg/kg",
+                    "mg/mL",
+                    "mm",
+                    "mmol/L",
+                    "mol/L",
+                    "nM",
+                    "ng/mL",
+                    "nmol/L",
+                    "pM",
+                    "pg/mL",
+                    "uM",
+                    "ug/kg",
+                    "ug/mL",
+                    "umol/L"
+                  ]
+                },
+                "value_raw": {
+                  "type": [
+                    "string",
+                    "number"
+                  ]
+                },
+                "value_lower": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "value_operator": {
+                  "enum": [
+                    "",
+                    "<",
+                    "<=",
+                    "=",
+                    ">",
+                    ">=",
+                    "~"
+                  ]
+                },
+                "target_organism": {
+                  "type": "string"
+                },
+                "target_cell_line": {
+                  "type": "string"
+                },
+                "target_group": {
+                  "enum": [
+                    "antibacterial",
+                    "anticancer",
+                    "antifungal",
+                    "antiparasitic",
+                    "antiviral",
+                    "other"
+                  ]
+                },
+                "context_sentence": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

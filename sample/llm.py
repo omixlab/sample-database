@@ -1107,6 +1107,125 @@ def normalize_organisms_llm(names: list, doc_id: str = "", model: str = None) ->
     return out
 
 
+_CELL_LINE_SPECIES_BREAKER = _CircuitBreaker("LLM cell-line species verification")
+
+_CELL_LINE_SPECIES_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "cases": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "species": {"type": "string"},
+                },
+                "required": ["id", "species"],
+            },
+        }
+    },
+    "required": ["cases"],
+}
+
+_CELL_LINE_SPECIES_MAX_CASES = 30
+
+
+def verify_cell_line_species_llm(cases: list, doc_id: str = "", model: str = None) -> dict:
+    """
+    A second opinion on sample.extractor._cell_line_species_word's regex guess, from a reader
+    that can tell a cell line's own species apart from a reagent's.
+
+    The regex takes the first species adjective anywhere in the sentence, which is exactly the
+    weakness that let "...human leukemic T-cells...supplemented with fetal bovine serum" resolve
+    to "bovine" when the sentence named the cell line by a code rather than by "human"
+    (SAMPLE0000000030, corrected 2026-11-27). _SPECIES_SERUM_PRODUCT now catches the specific
+    "bovine serum"/"bovine serum albumin" phrasing deterministically, but a regex can only ever
+    cover the phrasings someone thought to write down -- an instruction-following model reads the
+    sentence instead of pattern-matching it, so it is asked here even when the regex found
+    nothing to check, not only to arbitrate disagreements.
+
+    ``cases`` is ``[{"id": <any>, "context_sentence": str, "nlp_guess": str}, ...]`` -- one entry
+    per activity whose target_cell_line is set and target_organism is not yet. ``nlp_guess`` is
+    the regex's candidate (possibly empty). Returns ``{id: species}`` for every case the model
+    answered, where ``species`` is a plain-English species name/adjective to resolve through
+    NCBI same as the regex's own guess, or an empty string when the sentence states no species
+    beyond a reagent donor -- callers must still treat an empty string as "leave unset," not as
+    license to default to anything. A case missing from the returned dict (including every case,
+    on failure) means the caller should fall back to ``nlp_guess`` unchanged: this is a second
+    opinion on top of the deterministic path, not a replacement for it, and failing open to the
+    regex is how it stays that way when the model is unavailable.
+
+    Batched (one call per document, like normalize_organisms_llm) rather than one call per
+    activity, for the same cost reason verify_activities_llm batches per peptide.
+    """
+    if not cases:
+        return {}
+    if _CELL_LINE_SPECIES_BREAKER.is_open():
+        return {}
+
+    from sample.config import DEFAULT_EXTRACT_MODEL
+    target_model = model or DEFAULT_EXTRACT_MODEL
+
+    subset = list(cases)[:_CELL_LINE_SPECIES_MAX_CASES]
+    lines = []
+    for i, c in enumerate(subset):
+        guess = c.get("nlp_guess") or "(none found)"
+        lines.append(
+            f'{i}. sentence: "{c.get("context_sentence") or ""}" | regex guess: {guess}'
+        )
+    listing = "\n".join(lines)
+
+    system = (
+        "Scientific papers name a cultured cell line's species of origin right next to it "
+        '(e.g. "human MCF-7 cells", "murine P815 mastocytoma"). A naive keyword search instead '
+        "grabs the first species word in the sentence even when that word names something else "
+        "entirely -- most often the animal a culture-medium reagent was derived from, as in "
+        '"...human leukemic T-cells...supplemented with fetal bovine serum", where "bovine" '
+        "names the serum donor, not the cell line. For each numbered case, read the sentence and "
+        "state the TRUE species of the cell line's origin. If the sentence names no species for "
+        "the cell line itself -- only a reagent, buffer, or culture-medium ingredient's species, "
+        "or no species word at all -- return an empty string; do not guess, and do not default "
+        "to human. The 'regex guess' shown is a candidate that may be wrong in exactly this way; "
+        "it is not evidence by itself. Answer only with the JSON schema given."
+    )
+    user = listing + (
+        '\n\nReturn {"cases":[{"id":<int>,"species":"<species name/adjective, or empty string>"}]}'
+    )
+
+    try:
+        raw = llm_call(
+            [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            temperature=0.0, model=target_model, max_tokens=512, timeout=_LLM_CALL_TIMEOUT,
+            response_schema=_CELL_LINE_SPECIES_SCHEMA,
+            layer="cell_line_species",
+        )
+    except Exception as e:
+        logger.warning(f"[{doc_id}] LLM cell-line species verification unavailable ({e}).")
+        _CELL_LINE_SPECIES_BREAKER.record_failure(e)
+        return {}
+    _CELL_LINE_SPECIES_BREAKER.record_success()
+
+    try:
+        parsed = clean_json(raw)
+    except Exception:
+        parsed = None
+    entries = parsed.get("cases") if isinstance(parsed, dict) else None
+    if not isinstance(entries, list):
+        return {}
+
+    out = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            idx = int(entry.get("id"))
+        except (TypeError, ValueError):
+            continue
+        if not (0 <= idx < len(subset)):
+            continue
+        out[subset[idx].get("id")] = (entry.get("species") or "").strip()
+    return out
+
 
 def verify_activities_llm(activities: list, context_text: str, peptide_id: str = "",
                           doc_id: str = "", model: str = None) -> list:

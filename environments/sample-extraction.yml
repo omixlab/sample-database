@@ -27,6 +27,14 @@ dependencies:
   # first OCR call. Callers resolve it from the env's own bin (see KNOWN_ISSUES.md: tools in
   # per-tool environments are invoked by absolute path, never via `conda run`).
   - tesseract
+  # Near-identity peptide clustering below ~60% identity (sample/families.py's cluster_cdhit(),
+  # preferred wherever PepMatch's mismatch-budget cap of 6 makes it unable to deliver a low
+  # identity target on anything but short sequences). A conda (bioconda) package, not a PyPI one
+  # -- it has no wheel at all, so listing it under the `pip:` block below instead of here makes
+  # the whole env creation fail outright (`ERROR: No matching distribution found for cd-hit`)
+  # rather than degrade; this is what the bioconda channel line at the top of this file was
+  # actually added for.
+  - cd-hit
   - pip:
       # Core data handling
       - pandas
@@ -88,13 +96,9 @@ dependencies:
       # the gap only surfaced when step 32 crashed with ModuleNotFoundError after Pfam-anchoring
       # 10728 peptides and reaching the PepMatch clustering pass for the remaining 23811.
       - pepmatch
-      # sample/families.py's cluster_cdhit(), preferred over the PepMatch route above wherever a
-      # caller needs identity below ~60% on peptides longer than a few residues -- PepMatch's
-      # mismatch budget is capped at 6 for tractability, so it cannot deliver a low identity
-      # target on anything but short sequences. Absent this, clustering degrades to PepMatch with
-      # a logged warning rather than failing, so a build without it still completes -- just at a
-      # higher effective identity than requested.
-      - cd-hit
+      # cd-hit (cluster_cdhit()'s own binary, preferred over the PepMatch route above wherever a
+      # caller needs identity below ~60%) is declared in the conda `dependencies:` list above,
+      # not here -- it has no PyPI distribution at all; see that entry's own comment.
 
       # --- Pinned: must equal sample-ml.yml and sample-web.yml. ---
       # sample/rf_filter.py pickles a RandomForest in step 8 (which runs in sample-ml) and

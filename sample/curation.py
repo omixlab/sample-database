@@ -23,25 +23,13 @@ Reviewing only one would leave the other's error modes unmeasured::
         metadata.json     identity (PMID, DOI, title, link) + extraction summary
         extraction.json   exactly what the pipeline extracted for this document
         paper.txt         the primary text the extraction was run against
-        paper.pdf         the source PDF, as published
     patents/<patent_id>/
         metadata.json     identity (patent number, title, assignee, dates, link) + summary
         extraction.json   as above
         paper.txt         as above
-        paper.pdf         as above
 
 plus a top-level ``manifest.json`` recording the selection parameters and every chosen document, so
-a later run can be compared against this one rather than guessed at, and
-``curation_review.xlsx`` -- one row per extracted activity, with an empty verdict column beside
-every field -- which is what a reviewer actually fills in.
-
-**Why the PDF ships alongside ``paper.txt``.** The text file is what the extractor read, so it is
-the right artifact for judging whether extraction was faithful *to its input*. It is the wrong one
-for judging whether the input was faithful to the paper: ``paper.txt`` has already lost the table
-borders, column order, superscripts and figure captions that a reviewer needs to confirm that a
-MIC of 128 belongs to the organism on that row and not the one above it. Both are therefore
-present, and a disagreement between them is itself a finding -- it localises the fault to text
-extraction rather than to the extractor.
+a later run can be compared against this one rather than guessed at.
 
 **The sample is stratified, not the first 300 rows.** Papers are bucketed by how much the extractor
 claimed (how many peptides, and whether any activity carries a real measured value) and drawn evenly
@@ -54,9 +42,8 @@ import logging
 import math
 import os
 import random
-import re
 import shutil
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("sample.curation")
 
@@ -112,7 +99,7 @@ RELEASE_DB: str = "sample.db"
 DB_REFERENCE_COLUMNS: Dict[str, str] = {"papers": "LITERATURE", "patents": "PATENT"}
 
 #: The two corpora sampled, each with its own extraction directories (most-advanced first: the
-#: *repaired* set is what step 19 actually merges into the release, so it is the honest thing to
+#: *repaired* set is what step 17 actually merges into the release, so it is the honest thing to
 #: review) and the directory its primary text lives in. Patents are kept separate from papers rather
 #: than pooled: their extraction failure modes differ, and a pooled sample would let the larger
 #: corpus hide the smaller one's errors.
@@ -122,10 +109,6 @@ CORPORA: Dict[str, Dict[str, Any]] = {
                             "literature_data_json"),
         "text_dirs": {"pubmed": "literature_data_text/pubmed",
                       "scopus": "literature_data_text/scopus"},
-        # The PDF lives beside the download ledger, not beside the extracted text: the text dirs
-        # hold only what the text pass produced, and a document can have one without the other.
-        "pdf_dirs": {"pubmed": "literature_data/pubmed",
-                     "scopus": "literature_data/scopus"},
         "metadata_tables": ("literature_data/pubmed_downloaded.csv",
                             "literature_data/scopus_downloaded.csv"),
     },
@@ -133,7 +116,6 @@ CORPORA: Dict[str, Dict[str, Any]] = {
         "extraction_dirs": ("patent_data_json_repaired", "patent_data_json_revised",
                             "patent_data_json"),
         "text_dirs": {"google_patents": "patent_data_text/google_patents"},
-        "pdf_dirs": {"google_patents": "patent_data/google_patents"},
         "metadata_tables": ("patent_data/google_patents.csv",),
     },
 }
@@ -228,52 +210,6 @@ def _extraction_root(data_dir: str = DATA_DIR, corpus: str = "papers") -> Option
         if os.path.isdir(path) and iter_extraction_files(path):
             return path
     return None
-
-
-def _pdf_source_path(corpus: str, source: str, document_id: str,
-                     data_dir: str = DATA_DIR) -> Optional[str]:
-    """
-    Where this document's PDF should be, if it was ever downloaded.
-
-    :param corpus: A key of :data:`CORPORA`.
-    :param source: The document's source (``pubmed``, ``scopus``, ``google_patents``).
-    :param document_id: The document's internal id, already normalised.
-    :param data_dir: The project data directory.
-    :returns: An existing path, or None when the corpus/source has no PDF directory configured or
-        the file is simply absent. Absence is normal and never fatal: a paper can have a usable
-        text layer harvested from a source that refused the PDF.
-    """
-    relative = (CORPORA.get(corpus, {}).get("pdf_dirs") or {}).get(source)
-    if not relative:
-        return None
-    candidate = os.path.join(data_dir, relative, f"{document_id}.pdf")
-    return candidate if os.path.exists(candidate) else None
-
-
-def _attach_pdf(corpus: str, source: str, document_id: str, target: str,
-                data_dir: str = DATA_DIR) -> bool:
-    """
-    Copies this document's PDF into its curation directory as ``paper.pdf``.
-
-    Copied rather than symlinked, because the curation set is handed to a reviewer (and, for the
-    Gemini pass, uploaded) as a self-contained directory tree; a symlink into ``data/`` breaks the
-    moment the tree is moved or archived, which is exactly what happens to it.
-
-    :param corpus: A key of :data:`CORPORA`.
-    :param source: The document's source.
-    :param document_id: The document's internal id.
-    :param target: The document's curation directory.
-    :param data_dir: The project data directory.
-    :returns: True when ``paper.pdf`` is present afterwards.
-    """
-    destination = os.path.join(target, "paper.pdf")
-    origin = _pdf_source_path(corpus, source, document_id, data_dir)
-    if origin is None:
-        return os.path.exists(destination)
-    if os.path.exists(destination) and os.path.getsize(destination) == os.path.getsize(origin):
-        return True
-    shutil.copyfile(origin, destination)
-    return True
 
 
 def summarise_extraction(document: Dict[str, Any]) -> Dict[str, Any]:
@@ -587,7 +523,6 @@ def _build_one_corpus(corpus: str, sample_size: int, data_dir: str, output_dir: 
     text_dirs = CORPORA[corpus]["text_dirs"]
 
     missing_text = 0
-    missing_pdf = 0
     entries: List[Dict[str, Any]] = []
     for record in selected:
         document_id = record["internal_id"]
@@ -607,10 +542,6 @@ def _build_one_corpus(corpus: str, sample_size: int, data_dir: str, output_dir: 
         else:
             missing_text += 1
 
-        has_pdf = _attach_pdf(corpus, record["source"], document_id, target, data_dir)
-        if not has_pdf:
-            missing_pdf += 1
-
         metadata = {
             "document_id": document_id,
             "internal_id": document_id,
@@ -623,29 +554,26 @@ def _build_one_corpus(corpus: str, sample_size: int, data_dir: str, output_dir: 
             "is_negative": bool(record.get("is_negative")),
             "extraction_summary": record["summary"],
             "has_primary_text": has_text,
-            "has_pdf": has_pdf,
             "bibliographic": document_metadata.get(document_id, {}),
             "files": {"extraction": "extraction.json",
-                      "paper_text": "paper.txt" if has_text else None,
-                      "paper_pdf": "paper.pdf" if has_pdf else None},
+                      "paper_text": "paper.txt" if has_text else None},
         }
         with open(os.path.join(target, "metadata.json"), "w", encoding="utf-8") as handle:
             json.dump(metadata, handle, indent=2, ensure_ascii=False)
         entries.append({k: metadata[k] for k in
                         ("document_id", "corpus", "source", "stratum", "is_negative",
-                         "has_primary_text", "has_pdf")})
+                         "has_primary_text")})
 
     by_stratum: Dict[str, int] = {}
     for entry in entries:
         by_stratum[entry["stratum"]] = by_stratum.get(entry["stratum"], 0) + 1
     negatives = sum(1 for e in entries if e["is_negative"])
-    logger.info("%s: %d documents in %s (%d positive / %d negative; %s); %d without primary "
-                "text, %d without a PDF.",
+    logger.info("%s: %d documents in %s (%d positive / %d negative; %s); %d without primary text.",
                 corpus, len(entries), corpus_dir, len(entries) - negatives, negatives,
-                by_stratum, missing_text, missing_pdf)
+                by_stratum, missing_text)
     return {"selected": len(entries), "positives": len(entries) - negatives,
             "negatives": negatives, "by_stratum": by_stratum, "missing_text": missing_text,
-            "missing_pdf": missing_pdf, "entries": entries}
+            "entries": entries}
 
 
 def build_curation_set(sample_size: Optional[Any] = None, data_dir: str = DATA_DIR,
@@ -759,549 +687,9 @@ def build_curation_set(sample_size: Optional[Any] = None, data_dir: str = DATA_D
         "positives": sum(r["positives"] for r in results.values()),
         "negatives": sum(r["negatives"] for r in results.values()),
         "missing_text": sum(r["missing_text"] for r in results.values()),
-        "missing_pdf": sum(r.get("missing_pdf", 0) for r in results.values()),
     }
-    # The workbook is the artifact a reviewer opens, so a built set that lacks one is not finished.
-    # It is written last and never allowed to sink the build: the directories are the expensive,
-    # non-reproducible part (selection is seeded, but re-running still costs the whole copy), and
-    # the workbook can be regenerated at any time with `--refresh`.
-    try:
-        summary["review_workbook"] = write_review_workbook(output_dir, data_dir)
-    except Exception as e:  # noqa: BLE001 -- reported, and recoverable with --refresh
-        summary["review_workbook"] = None
-        logger.warning("Curation set built, but the review workbook was not written (%s: %s). "
-                       "Re-run with `--refresh` to produce it.", type(e).__name__, e)
-
     logger.info("Curation set: %d documents in %s %s (%d positive / %d negative); "
-                "%d without primary text, %d without a PDF.",
+                "%d without primary text.",
                 summary["selected"], output_dir, summary["by_corpus"], summary["positives"],
-                summary["negatives"], summary["missing_text"], summary["missing_pdf"])
+                summary["negatives"], summary["missing_text"])
     return summary
-
-
-def refresh_curation_set(output_dir: Optional[str] = None, data_dir: str = DATA_DIR
-                         ) -> Dict[str, Any]:
-    """
-    Brings an already-built curation set up to the current layout, without re-selecting anything.
-
-    Attaches any missing ``paper.pdf``, updates each ``metadata.json`` to record it, and rewrites
-    the review workbook. Nothing is deleted and no document is re-chosen, which is the point: the
-    selection is seeded and reproducible, but a rebuild still discards any review already written
-    into the tree, so adding a file to an existing set must not go through
-    :func:`build_curation_set`.
-
-    Idempotent -- a PDF already in place with the right size is left alone.
-
-    :param output_dir: A built curation directory; :data:`CURATION_DIR` when omitted.
-    :param data_dir: The project data directory.
-    :returns: ``{path, documents, pdfs_attached, pdfs_already_present, pdfs_unavailable,
-        review_workbook}``.
-    :raises FileNotFoundError: When no curation set exists at `output_dir`.
-    """
-    output_dir = output_dir or (CURATION_DIR if data_dir == DATA_DIR
-                                else os.path.join(data_dir, "manual_curation"))
-    if not any(os.path.isdir(os.path.join(output_dir, c)) for c in CORPORA):
-        raise FileNotFoundError(
-            f"No curation set under {output_dir}. Run `sample-cli select-curation-set` first.")
-
-    documents = attached = already = unavailable = 0
-    for corpus in CORPORA:
-        corpus_dir = os.path.join(output_dir, corpus)
-        if not os.path.isdir(corpus_dir):
-            continue
-        for document_id in sorted(os.listdir(corpus_dir)):
-            target = os.path.join(corpus_dir, document_id)
-            metadata_path = os.path.join(target, "metadata.json")
-            if not os.path.isfile(metadata_path):
-                continue
-            documents += 1
-            with open(metadata_path, encoding="utf-8") as handle:
-                metadata = json.load(handle)
-            existed = os.path.exists(os.path.join(target, "paper.pdf"))
-            has_pdf = _attach_pdf(corpus, metadata.get("source", ""), document_id, target, data_dir)
-            if has_pdf and existed:
-                already += 1
-            elif has_pdf:
-                attached += 1
-            else:
-                unavailable += 1
-
-            metadata["has_pdf"] = has_pdf
-            files = metadata.setdefault("files", {})
-            files["paper_pdf"] = "paper.pdf" if has_pdf else None
-            with open(metadata_path, "w", encoding="utf-8") as handle:
-                json.dump(metadata, handle, indent=2, ensure_ascii=False)
-
-    workbook = write_review_workbook(output_dir, data_dir)
-    logger.info("Refreshed %s: %d documents; PDFs %d attached, %d already present, %d "
-                "unavailable. Workbook: %s",
-                output_dir, documents, attached, already, unavailable, workbook)
-    return {"path": output_dir, "documents": documents, "pdfs_attached": attached,
-            "pdfs_already_present": already, "pdfs_unavailable": unavailable,
-            "review_workbook": workbook}
-
-
-#: Filename of the reviewer's workbook, written beside ``manifest.json``.
-REVIEW_WORKBOOK: str = "curation_review.xlsx"
-
-#: Allowed verdicts for one extracted field.
-#:
-#: ``missing`` and ``spurious`` are deliberately separate from ``incorrect``, because they are
-#: different failures with different fixes: ``missing`` means the document states the fact and the
-#: extractor did not record it (a recall failure in the parser), ``spurious`` means the extractor
-#: recorded something the document does not state at all (a precision failure, and the one that
-#: matters most for a published resource). Collapsing them into "wrong" would make the resulting
-#: per-field table unable to answer which of the two the pipeline actually does.
-FIELD_VERDICTS: Tuple[str, ...] = ("correct", "incorrect", "partial", "missing", "spurious", "n/a")
-
-#: Allowed verdicts for the document as a whole.
-#:
-#: This is the only column that means anything on a negative row. A document the pipeline reported
-#: no peptides for has no fields to grade, so its single question is whether that silence was
-#: right (``ok``) or whether the document does report a peptide the pipeline never saw
-#: (``missed_peptides``) -- which is the one measurement the positive half of the set cannot make.
-DOCUMENT_VERDICTS: Tuple[str, ...] = ("ok", "missed_peptides", "not_relevant", "unreadable")
-
-#: ``(header, column width)`` in sheet order. A verdict column always follows the field it grades,
-#: so a reviewer reads value-then-judgement across the row rather than hunting for the far side of
-#: the sheet; the long free-text columns go last for the same reason.
-_REVIEW_COLUMNS: Tuple[Tuple[str, int], ...] = (
-    ("row_key", 30), ("id", 24), ("type", 9), ("source", 15), ("pipeline_found", 15),
-    ("pdf", 32), ("title", 46), ("link", 32),
-    ("peptide_name", 20), ("verdict_name", 14),
-    ("peptide_sequence", 30), ("verdict_sequence", 16),
-    ("target_organism", 24), ("target_cell_line", 16), ("verdict_organism", 16),
-    ("activity_group", 15), ("activity_type", 13), ("activity_value", 13),
-    ("activity_unit", 12), ("verdict_activity", 16),
-    ("verdict_document", 17), ("notes", 38), ("evidence_sentence", 60),
-)
-
-#: Columns the reviewer fills in; everything else is pipeline output and is left alone.
-_EDITABLE = {"verdict_name", "verdict_sequence", "verdict_organism", "verdict_activity",
-             "verdict_document", "notes"}
-
-#: Control characters are not legal in the shared-strings part of an xlsx, and openpyxl raises on
-#: them rather than escaping. Extracted context sentences come straight out of PDF text layers and
-#: do contain them, so they are replaced instead of being allowed to abort the whole workbook.
-_ILLEGAL_SHEET_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
-
-#: Longest text written into one cell. Excel's own ceiling is 32,767, but an evidence sentence that
-#: long is unreadable in a row and the extractor's ``context`` field can run to tens of thousands of
-#: characters; the sentence is a locator for the reviewer, not the document.
-_MAX_CELL_CHARS = 1000
-
-
-def _sheet_text(value: Any, limit: int = _MAX_CELL_CHARS) -> str:
-    """
-    :param value: Any extracted value.
-    :param limit: Longest string to keep.
-    :returns: The value as a string safe to write into a worksheet cell, truncated with an
-        ellipsis when it exceeds `limit`.
-    """
-    text = "" if value is None else str(value)
-    text = _ILLEGAL_SHEET_CHARS.sub(" ", text)
-    text = " ".join(text.split())
-    if len(text) > limit:
-        text = text[:limit - 1] + "…"
-    return text
-
-
-def _activity_value(activity: Dict[str, Any]) -> str:
-    """
-    :param activity: One ``biological_activities`` entry.
-    :returns: The measurement as the document stated it, operator included (``>128``).
-
-    ``value_raw`` and not ``value_lower``: the reviewer is checking this against the PDF, and the
-    normalised figure is a different claim (it has had unit conversion applied, which is the
-    pipeline's work rather than the document's). A disagreement with ``value_lower`` is a unit-
-    conversion bug, which is worth finding separately and not by hiding the original here.
-    """
-    operator = _sheet_text(activity.get("value_operator"), 8)
-    raw = _sheet_text(activity.get("value_raw"), 40)
-    return f"{operator}{raw}".strip()
-
-
-def _review_rows(output_dir: str, corpora: Sequence[str] = ("papers", "patents")
-                 ) -> List[Dict[str, Any]]:
-    """
-    Flattens a built curation set into one row per extracted activity.
-
-    One row per *activity*, not per peptide: a peptide tested against six organisms is six
-    independent facts that can each be right or wrong, and grading them on one line would force a
-    single verdict over six judgements. The peptide's own fields are repeated down those rows so
-    each line stands alone when the sheet is filtered or sorted.
-
-    A peptide with no activities, and a document with no peptides, each still get exactly one row
-    -- the latter is a negative, whose whole purpose is to be reviewed for what is absent.
-
-    :param output_dir: A built curation directory.
-    :param corpora: Which corpus subdirectories to read.
-    :returns: Rows keyed by the headers of :data:`_REVIEW_COLUMNS`, ordered by corpus, then
-        document id, then the order the extraction recorded, so the sheet is reproducible.
-    """
-    rows: List[Dict[str, Any]] = []
-    for corpus in corpora:
-        corpus_dir = os.path.join(output_dir, corpus)
-        if not os.path.isdir(corpus_dir):
-            continue
-        singular = "patent" if corpus == "patents" else "paper"
-        for document_id in sorted(os.listdir(corpus_dir)):
-            target = os.path.join(corpus_dir, document_id)
-            metadata_path = os.path.join(target, "metadata.json")
-            if not os.path.isfile(metadata_path):
-                continue
-            with open(metadata_path, encoding="utf-8") as handle:
-                metadata = json.load(handle)
-            bibliographic = metadata.get("bibliographic") or {}
-
-            extraction_path = os.path.join(target, "extraction.json")
-            peptides: List[Dict[str, Any]] = []
-            if os.path.isfile(extraction_path):
-                with open(extraction_path, encoding="utf-8") as handle:
-                    peptides = (json.load(handle).get("peptides") or [])
-
-            common = {
-                "id": document_id,
-                "type": singular,
-                "source": metadata.get("source", ""),
-                "pipeline_found": "nothing" if metadata.get("is_negative") else "peptides",
-                "pdf": (f"{corpus}/{document_id}/paper.pdf"
-                        if (metadata.get("files") or {}).get("paper_pdf") else ""),
-                "title": _sheet_text(bibliographic.get("title"), 300),
-                "link": _sheet_text(bibliographic.get("link")
-                                    or bibliographic.get("result link"), 300),
-            }
-
-            if not peptides:
-                rows.append({**common, "row_key": f"{document_id}#-#-"})
-                continue
-
-            for peptide_index, peptide in enumerate(peptides):
-                fields = {
-                    "peptide_name": _sheet_text(peptide.get("peptide_name"), 120),
-                    "peptide_sequence": _sheet_text(peptide.get("peptide_sequence"), 200),
-                }
-                activities = peptide.get("biological_activities") or []
-                if not activities:
-                    rows.append({**common, **fields,
-                                 "row_key": f"{document_id}#{peptide_index}#-"})
-                    continue
-                for activity_index, activity in enumerate(activities):
-                    rows.append({
-                        **common, **fields,
-                        "row_key": f"{document_id}#{peptide_index}#{activity_index}",
-                        "target_organism": _sheet_text(activity.get("target_organism"), 120),
-                        "target_cell_line": _sheet_text(activity.get("target_cell_line"), 120),
-                        "activity_group": _sheet_text(activity.get("target_group"), 40),
-                        "activity_type": _sheet_text(activity.get("activity_type"), 40),
-                        "activity_value": _activity_value(activity),
-                        "activity_unit": _sheet_text(activity.get("activity_unit")
-                                                     or activity.get("value_raw_unit"), 24),
-                        "evidence_sentence": _sheet_text(activity.get("context_sentence")),
-                    })
-    return rows
-
-
-def write_review_workbook(output_dir: Optional[str] = None, data_dir: str = DATA_DIR) -> str:
-    """
-    Writes ``curation_review.xlsx`` for an already-built curation set.
-
-    Three sheets. ``Review`` is the work: one row per extracted activity, the pipeline's values on
-    the left of each verdict column. ``Legend`` says which columns to fill and what the allowed
-    values mean, with one example row. ``Summary`` counts the verdicts with ``COUNTIFS`` formulas,
-    so per-field accuracy appears as the sheet is filled rather than having to be recomputed
-    afterwards -- these are the numbers Section 3.7 of the manuscript reports.
-
-    Non-destructive and re-runnable: it only reads the curation directories, and overwrites its own
-    output. It does NOT re-select documents, so running it never disturbs review already done in
-    the directory tree.
-
-    :param output_dir: A built curation directory; :data:`CURATION_DIR` when omitted.
-    :param data_dir: The project data directory, used only to resolve the default output.
-    :returns: Path to the workbook written.
-    :raises FileNotFoundError: When no curation set exists at `output_dir`.
-    """
-    from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Font, PatternFill
-    from openpyxl.utils import get_column_letter
-    from openpyxl.worksheet.datavalidation import DataValidation
-
-    output_dir = output_dir or (CURATION_DIR if data_dir == DATA_DIR
-                                else os.path.join(data_dir, "manual_curation"))
-    if not any(os.path.isdir(os.path.join(output_dir, c)) for c in CORPORA):
-        raise FileNotFoundError(
-            f"No curation set under {output_dir}. Run `sample-cli select-curation-set` first.")
-
-    rows = _review_rows(output_dir, tuple(CORPORA))
-    headers = [h for h, _ in _REVIEW_COLUMNS]
-    index = {h: i + 1 for i, h in enumerate(headers)}
-
-    body = Font(name="Arial", size=10)
-    head = Font(name="Arial", size=10, bold=True, color="FFFFFFFF")
-    head_fill = PatternFill("solid", fgColor="FF305B7F")
-    fill_me = PatternFill("solid", fgColor="FFFFFF99")
-    top = Alignment(vertical="top")
-
-    workbook = Workbook()
-    sheet = workbook.active
-    sheet.title = "Review"
-    sheet.append(headers)
-    for column in range(1, len(headers) + 1):
-        cell = sheet.cell(row=1, column=column)
-        cell.font, cell.fill = head, head_fill
-        cell.alignment = Alignment(vertical="top", horizontal="center", wrap_text=True)
-        sheet.column_dimensions[get_column_letter(column)].width = _REVIEW_COLUMNS[column - 1][1]
-
-    for offset, row in enumerate(rows, start=2):
-        for header, column in index.items():
-            cell = sheet.cell(row=offset, column=column)
-            cell.value = row.get(header, "")
-            # openpyxl reads a leading "=" as a formula, and an extracted name or sentence is text
-            # whatever it starts with. Forcing the type after assignment keeps the character.
-            if isinstance(cell.value, str) and cell.value.startswith("="):
-                cell.data_type = "s"
-            cell.font, cell.alignment = body, top
-            if header in _EDITABLE:
-                cell.fill = fill_me
-
-    last = len(rows) + 1
-    sheet.freeze_panes = "I2"
-    sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{last}"
-
-    # Dropdowns, so a verdict is one of the agreed values and the Summary COUNTIFS can rely on it.
-    # allow_blank, because an unreviewed row is the normal state of most of this sheet.
-    for column_name, options in (("verdict_name", FIELD_VERDICTS),
-                                 ("verdict_sequence", FIELD_VERDICTS),
-                                 ("verdict_organism", FIELD_VERDICTS),
-                                 ("verdict_activity", FIELD_VERDICTS),
-                                 ("verdict_document", DOCUMENT_VERDICTS)):
-        letter = get_column_letter(index[column_name])
-        validation = DataValidation(type="list", formula1=f'"{",".join(options)}"',
-                                    allow_blank=True, showDropDown=False)
-        validation.error = f"Use one of: {', '.join(options)}"
-        validation.errorTitle = "Not an allowed verdict"
-        sheet.add_data_validation(validation)
-        validation.add(f"{letter}2:{letter}{last}")
-
-    _write_legend_sheet(workbook, rows, body, head, head_fill, fill_me)
-    _write_summary_sheet(workbook, index, last, body, head, head_fill)
-
-    path = os.path.join(output_dir, REVIEW_WORKBOOK)
-    workbook.save(path)
-    logger.info("Review workbook: %d rows across %d documents -> %s",
-                len(rows), len({r["id"] for r in rows}), path)
-    return path
-
-
-def _write_legend_sheet(workbook: Any, rows: List[Dict[str, Any]], body: Any, head: Any,
-                        head_fill: Any, fill_me: Any) -> None:
-    """
-    Writes the ``Legend`` sheet: what to fill in, what each verdict means, and one example row.
-
-    :param workbook: The open workbook.
-    :param rows: The review rows, used only to quote the set's actual size.
-    :param body: Body font.
-    :param head: Header font.
-    :param head_fill: Header fill.
-    :param fill_me: The same highlight the editable columns use, shown here so the colour is
-        self-explanatory rather than a convention the reviewer has to infer.
-    """
-    from openpyxl.styles import Alignment
-    from openpyxl.utils import get_column_letter
-
-    sheet = workbook.create_sheet("Legend")
-    documents = len({r["id"] for r in rows})
-    lines: List[Tuple[str, str]] = [
-        ("How to use this workbook", ""),
-        ("", ""),
-        ("Scope", f"{len(rows)} rows over {documents} documents. One row per extracted activity: "
-                  f"a peptide measured against several organisms appears on several rows, with its "
-                  f"name and sequence repeated on each."),
-        ("Fill in", "Only the highlighted columns: verdict_name, verdict_sequence, "
-                    "verdict_organism, verdict_activity, verdict_document, notes. Every other "
-                    "column is pipeline output -- leave it as it is, so the sheet still records "
-                    "what was actually extracted."),
-        ("What to check against", "Open the file named in the `pdf` column, relative to this "
-                                  "workbook. `paper.txt` in the same directory is the text the "
-                                  "extractor actually read; if the PDF and the text disagree, say "
-                                  "so in notes -- that localises the fault to text extraction "
-                                  "rather than to the extractor."),
-        ("Rows where pipeline_found = nothing",
-         "The pipeline reported no peptide for this document. The field verdicts do not apply "
-         "(leave them blank or n/a); set verdict_document to `ok` if the document really reports "
-         "no peptide bioactivity, or `missed_peptides` if it does and the pipeline missed it. "
-         "These rows are the only measure of what the pipeline fails to find at all."),
-        ("", ""),
-        ("Field verdicts", "verdict_name / verdict_sequence / verdict_organism / verdict_activity"),
-        ("correct", "The document states this, and the sheet records it correctly."),
-        ("incorrect", "The document states something different from what is recorded."),
-        ("partial", "Recorded value is right but incomplete -- a truncated sequence, a genus with "
-                    "no species, a strain dropped."),
-        ("missing", "The document states this fact and the field is empty. A recall failure."),
-        ("spurious", "The document does not state this at all. A precision failure, and the one "
-                     "that matters most for a published resource -- flag these."),
-        ("n/a", "The field cannot apply to this row (e.g. cell line on an antibacterial assay)."),
-        ("", ""),
-        ("Document verdicts", "verdict_document"),
-        ("ok", "Nothing wrong with the document as a whole."),
-        ("missed_peptides", "The document reports peptide bioactivity the pipeline did not record."),
-        ("not_relevant", "The document is not about peptide bioactivity; it should not have been "
-                         "in the corpus."),
-        ("unreadable", "The PDF or text is unusable -- scanned beyond OCR, truncated, wrong "
-                       "document. Not an extraction error."),
-    ]
-    sheet.append(["", ""])
-    for label, text in lines:
-        sheet.append([label, text])
-    for row in sheet.iter_rows(min_row=1, max_row=sheet.max_row, max_col=2):
-        for cell in row:
-            cell.font = body
-            cell.alignment = Alignment(vertical="top", wrap_text=True)
-    for row_index in (2, 9, 17):
-        for column in (1, 2):
-            cell = sheet.cell(row=row_index, column=column)
-            cell.font, cell.fill = head, head_fill
-    sheet.column_dimensions["A"].width = 26
-    sheet.column_dimensions["B"].width = 110
-
-    # The example row, as the skill for this file type requires: realistic values in the format
-    # expected, kept on the Legend sheet so it is never mistaken for data on the Review sheet.
-    start = sheet.max_row + 2
-    sheet.cell(row=start, column=1, value="Example of a filled row").font = head
-    sheet.cell(row=start, column=1).fill = head_fill
-    sheet.cell(row=start, column=2).fill = head_fill
-    example = [
-        ("peptide_name (given)", "BmKn2"),
-        ("peptide_sequence (given)", "FIGAIARLLSKIF"),
-        ("target_organism (given)", "Staphylococcus aureus"),
-        ("activity (given)", "MIC 5.52 uM"),
-        ("verdict_name", "correct"),
-        ("verdict_sequence", "correct"),
-        ("verdict_organism", "partial"),
-        ("verdict_activity", "incorrect"),
-        ("verdict_document", "ok"),
-        ("notes", "Paper reports 4.83-5.52 uM as a range over four species; the sheet kept the "
-                  "upper bound and dropped the strain (MRSA)."),
-    ]
-    for offset, (label, value) in enumerate(example, start=start + 1):
-        sheet.cell(row=offset, column=1, value=label).font = body
-        cell = sheet.cell(row=offset, column=2, value=value)
-        cell.font = body
-        cell.alignment = Alignment(vertical="top", wrap_text=True)
-        if label in _EDITABLE:
-            cell.fill = fill_me
-
-
-def _write_summary_sheet(workbook: Any, index: Dict[str, int], last: int, body: Any, head: Any,
-                         head_fill: Any) -> None:
-    """
-    Writes the ``Summary`` sheet: verdict counts and per-field accuracy, as live formulas.
-
-    Formulas rather than numbers computed here, because the counts are zero at the moment this file
-    is written and are meant to fill in as the review proceeds. A reviewer opening the workbook
-    half-way through should see where they are without anyone re-running the pipeline.
-
-    Accuracy divides by the reviewed count *excluding* ``n/a``, and is blank until something is
-    reviewed -- a zero would read as "nothing is correct" rather than "nothing is graded yet".
-
-    Papers and patents are reported separately and deliberately not totalled: they are different
-    corpora with different error modes and different sampling, and the manifest's own caveat says
-    not to pool them.
-
-    :param workbook: The open workbook.
-    :param index: Header -> 1-based column number on the ``Review`` sheet.
-    :param last: Last row number on the ``Review`` sheet.
-    :param body: Body font.
-    :param head: Header font.
-    :param head_fill: Header fill.
-    """
-    from openpyxl.styles import Alignment
-    from openpyxl.utils import get_column_letter
-
-    sheet = workbook.create_sheet("Summary")
-    type_range = f"Review!${get_column_letter(index['type'])}$2:${get_column_letter(index['type'])}${last}"
-    found_range = (f"Review!${get_column_letter(index['pipeline_found'])}$2:"
-                   f"${get_column_letter(index['pipeline_found'])}${last}")
-
-    columns = ["Corpus", "Field", "rows", "reviewed", *FIELD_VERDICTS, "accuracy"]
-    sheet.append(columns)
-
-    fields = (("name", "verdict_name"), ("sequence", "verdict_sequence"),
-              ("organism", "verdict_organism"), ("activity", "verdict_activity"))
-    row_number = 2
-    for corpus_label in ("paper", "patent"):
-        for field_label, verdict_column in fields:
-            letter = get_column_letter(index[verdict_column])
-            verdict_range = f"Review!${letter}$2:${letter}${last}"
-            sheet.cell(row=row_number, column=1, value=corpus_label)
-            sheet.cell(row=row_number, column=2, value=field_label)
-            # Rows that CAN carry a field verdict: the positive half only. A negative row has no
-            # extracted field to grade, so including it would make every denominator wrong.
-            sheet.cell(row=row_number, column=3,
-                       value=f'=COUNTIFS({type_range},$A{row_number},{found_range},"peptides")')
-            sheet.cell(row=row_number, column=4,
-                       value=f'=COUNTIFS({type_range},$A{row_number},{verdict_range},"<>")')
-            for offset, verdict in enumerate(FIELD_VERDICTS):
-                sheet.cell(row=row_number, column=5 + offset,
-                           value=f'=COUNTIFS({type_range},$A{row_number},'
-                                 f'{verdict_range},"{verdict}")')
-            graded = get_column_letter(5 + FIELD_VERDICTS.index("n/a"))
-            correct = get_column_letter(5 + FIELD_VERDICTS.index("correct"))
-            accuracy = get_column_letter(len(columns))
-            sheet.cell(row=row_number, column=len(columns),
-                       value=f'=IF(D{row_number}-{graded}{row_number}<=0,"",'
-                             f'{correct}{row_number}/(D{row_number}-{graded}{row_number}))')
-            sheet.cell(row=row_number, column=len(columns)).number_format = "0.0%"
-            row_number += 1
-
-    # The negative half, whose only question is whether the pipeline was right to find nothing.
-    row_number += 1
-    sheet.cell(row=row_number, column=1, value="Negatives (pipeline_found = nothing)").font = head
-    sheet.cell(row=row_number, column=1).fill = head_fill
-    row_number += 1
-    sheet.append([])
-    document_letter = get_column_letter(index["verdict_document"])
-    document_range = f"Review!${document_letter}$2:${document_letter}${last}"
-    sheet.cell(row=row_number, column=1, value="Corpus")
-    sheet.cell(row=row_number, column=2, value="rows")
-    sheet.cell(row=row_number, column=3, value="reviewed")
-    for offset, verdict in enumerate(DOCUMENT_VERDICTS):
-        sheet.cell(row=row_number, column=4 + offset, value=verdict)
-    for column in range(1, 4 + len(DOCUMENT_VERDICTS)):
-        cell = sheet.cell(row=row_number, column=column)
-        cell.font, cell.fill = head, head_fill
-    header_row = row_number
-    row_number += 1
-    for corpus_label in ("paper", "patent"):
-        sheet.cell(row=row_number, column=1, value=corpus_label)
-        sheet.cell(row=row_number, column=2,
-                   value=f'=COUNTIFS({type_range},$A{row_number},{found_range},"nothing")')
-        sheet.cell(row=row_number, column=3,
-                   value=f'=COUNTIFS({type_range},$A{row_number},{found_range},"nothing",'
-                         f'{document_range},"<>")')
-        for offset, verdict in enumerate(DOCUMENT_VERDICTS):
-            sheet.cell(row=row_number, column=4 + offset,
-                       value=f'=COUNTIFS({type_range},$A{row_number},{found_range},"nothing",'
-                             f'{document_range},"{verdict}")')
-        row_number += 1
-
-    for column in range(1, len(columns) + 1):
-        cell = sheet.cell(row=1, column=column)
-        cell.font, cell.fill = head, head_fill
-        cell.alignment = Alignment(vertical="top", horizontal="center", wrap_text=True)
-    for row in sheet.iter_rows(min_row=2, max_row=sheet.max_row, max_col=len(columns)):
-        for cell in row:
-            if cell.row not in (header_row,) and not cell.font.bold:
-                cell.font = body
-    sheet.column_dimensions["A"].width = 34
-    sheet.column_dimensions["B"].width = 12
-    for column in range(3, len(columns) + 1):
-        sheet.column_dimensions[get_column_letter(column)].width = 11
-
-    note = sheet.max_row + 2
-    sheet.cell(row=note, column=1,
-               value="Counts are live COUNTIFS over the Review sheet and fill in as it is "
-                     "reviewed. Accuracy = correct / (reviewed - n/a), blank until a field is "
-                     "graded. Papers and patents are not totalled: different corpora, different "
-                     "sampling -- see manifest.json's sampling_caveat.").font = body
-    sheet.cell(row=note, column=1).alignment = Alignment(vertical="top", wrap_text=True)

@@ -225,20 +225,42 @@ def list_admins(session: Session) -> List[Admin]:
 
 
 def count_active(session: Session) -> int:
-    """:returns: How many accounts can currently sign in."""
-    return len([a for a in list_admins(session) if a.is_active])
+    """:returns: How many accounts can currently sign in (legacy admins + admin-role users)."""
+    from sample.models import ContributorUser
+
+    legacy = len([a for a in list_admins(session) if a.is_active])
+    try:
+        role_admins = len(
+            list(
+                session.scalars(
+                    select(ContributorUser).where(
+                        ContributorUser.status == "approved",
+                        ContributorUser.role == "admin",
+                    )
+                )
+            )
+        )
+    except Exception:
+        role_admins = 0
+    return legacy + role_admins
 
 
-def create_admin(session: Session, username: str, password: str) -> Admin:
+def create_admin(session: Session, username: str, password: str,
+                 full_name: Optional[str] = None, email: Optional[str] = None) -> Admin:
     """
     Creates an account.
 
     :param session: Open session; the caller commits.
     :param username: Desired name, normalised before storage.
     :param password: Plaintext, hashed here.
+    :param full_name: Display name, shown wherever this account's curation work is attributed.
+    :param email: Contact address, kept for a curation query and never published.
     :returns: The new account.
     :raises AdminError: If the name is empty, already taken, or the password is too short.
     """
+    from sqlalchemy import func
+    from sample.models import ContributorUser
+
     name = _normalise(username)
     if not name:
         raise AdminError("Username may not be empty.")
@@ -246,8 +268,35 @@ def create_admin(session: Session, username: str, password: str) -> Admin:
         raise AdminError("Username may be at most 64 characters.")
     if get_admin(session, name) is not None:
         raise AdminError(f"An admin named {name!r} already exists.")
+    try:
+        if session.scalars(
+            select(ContributorUser).where(func.lower(ContributorUser.username) == name)
+        ).first() is not None:
+            raise AdminError(f"Username {name!r} is already taken by an existing user account.")
+    except AdminError:
+        raise
+    except Exception:
+        pass
+
+    clean_email = (email or "").strip().lower() or None
+    if clean_email:
+        if session.scalars(
+            select(Admin).where(func.lower(Admin.email) == clean_email)
+        ).first() is not None:
+            raise AdminError("An account with this email address already exists.")
+        try:
+            if session.scalars(
+                select(ContributorUser).where(func.lower(ContributorUser.email) == clean_email)
+            ).first() is not None:
+                raise AdminError("An account with this email address already exists.")
+        except AdminError:
+            raise
+        except Exception:
+            pass
 
     admin = Admin(username=name, password_hash=hash_password(password),
+                  full_name=(full_name or "").strip() or None,
+                  email=clean_email,
                   created_at=time.strftime("%Y-%m-%dT%H:%M:%S"), token_version=1, is_active=1)
     session.add(admin)
     session.flush()
@@ -269,11 +318,29 @@ def set_password(session: Session, username: str, password: str) -> Admin:
     if admin is None:
         raise AdminError(f"No admin named {_normalise(username)!r}.")
     admin.password_hash = hash_password(password)
+    admin.must_change_password = 0
     # Anything signed with the old version stops verifying, which is the point of a reset.
     admin.token_version = int(admin.token_version or 1) + 1
     session.flush()
     logger.info(f"Password changed for admin {admin.username!r}; existing sessions revoked.")
     return admin
+
+
+def reset_admin_password_otp(session: Session, username: str) -> str:
+    """
+    Replaces a legacy administrator's password with a cryptographically random One-Time Password
+    (OTP) that must be changed on next login, revoking any existing sessions.
+    """
+    admin = get_admin(session, username)
+    if admin is None:
+        raise AdminError(f"No admin named {_normalise(username)!r}.")
+    otp = secrets.token_urlsafe(12)
+    admin.password_hash = hash_password(otp)
+    admin.must_change_password = 1
+    admin.token_version = int(admin.token_version or 1) + 1
+    session.flush()
+    logger.info(f"Issued one-time password reset for admin {admin.username!r}.")
+    return otp
 
 
 def set_active(session: Session, username: str, active: bool) -> Admin:

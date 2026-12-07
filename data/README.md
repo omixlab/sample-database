@@ -8,17 +8,18 @@ release artifacts, none of which belongs in git and all of which the pipeline re
 
 | path | what lands there | produced by |
 |---|---|---|
+| `prompts/` | LLM screening, extraction, validation, and recovery prompts + schemas (tracked in git) | curated source |
 | `antimicrobial_databases/` | DRAMP, dbAMP, DBAASP, CAMP, AntiCP2, APD3 release files | steps 1–10 |
 | `literature_data/` | PubMed/Scopus metadata and downloaded PDFs | steps 1–5 |
 | `literature_data_json/` | Per-document extraction JSON, under `pubmed/`, `scopus/`, `google_patents/` | steps 6–12 |
 | `patent_data_json/` | Patent extraction JSON | steps 6–12 |
 | `gene_ontology/` | `go-basic.obo` and the project's slice of it | steps 43–44 |
-| `sample_final_release/` | `final_dataset.csv`, `activities.csv`, `models/`, the JSON records, the reports | steps 40–52 |
-| `sample_final_release/models/` | Served model pickles, namespaced `<type>/<scope>/[target]/<assay>/<task>/<block>.pkl` | steps 45–48 |
+| `sample_final_release/` | `final_dataset.csv`, `activities.csv`, `models/`, the JSON records, the reports | steps 31–52 |
+| `sample_final_release/models/` | Served model pickles, namespaced `<type>/<scope>/[target]/<assay>/<task>/<block>.pkl` (the general antibacterial `flaml` classifier) | step 47 |
 | `sample_final_release/models_retired/` | Models withdrawn from service but kept for provenance | manual |
-| `structures/` | AlphaFold2/ColabFold PDBs | step 30 |
-| `mpepe/` | MPEPE's repo and ~130 MB of weights, cloned on first use | `make env-mpepe` |
-| `zenodo_dump/` | The archival bundle | step 54 |
+| `sample_enriched_release/structures/` | AlphaFold2/ColabFold PDBs and SDFs (104,538 files) | step 29 |
+| `curation.db` | Human curation staging database (commits apply to `sample.db`) | step 53 |
+| `zenodo_dump/` | The archival bundle, plus its generated `index.html` landing page; published as `sAMPle-version-<version>.tar.gz` | step 55 |
 
 Two things worth knowing before you run anything:
 

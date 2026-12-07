@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6 col-lg-5">
+        <div class="card p-4 mt-4">
+            <h1 class="h4 fw-bold mb-1"><span class="text-gradient">Account Activation</span></h1>
+
+            {% if error %}
+            <div class="alert alert-danger mt-2" role="alert">{{ error }}</div>
+            {% endif %}
+            {% if message %}
+            <div class="alert alert-success mt-2" role="status">{{ message }}</div>
+            {% endif %}
+
+            <p class="text-muted small mt-2 mb-3">
+                Need a fresh activation link? Enter your registered email address or username below.
+            </p>
+
+            <form method="post" action="/resend-activation">
+                <input type="text" name="website" value="" tabindex="-1" autocomplete="off"
+                       style="position:absolute;left:-9999px;" aria-hidden="true">
+                <div class="mb-3">
+                    <label for="actIdentifier" class="form-label small text-muted text-uppercase fw-bold">
+                        Registered Email or Username
+                    </label>
+                    <input class="form-control" id="actIdentifier" name="identifier"
+                           autocomplete="username" required>
+                </div>
+
+                {% if not turnstile_bypassed and turnstile_site_key %}
+                <div class="mb-3">
+                    <div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}"></div>
+                </div>
+                {% endif %}
+
+                <button type="submit" class="btn btn-gradient w-100" {% if not smtp_ready %}disabled{% endif %}>
+                    Resend Activation Link
+                </button>
+            </form>
+
+            <hr class="my-4">
+            <div class="text-center small text-muted">
+                <a href="/login">&larr; Back to Sign In</a>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% if not turnstile_bypassed and turnstile_site_key %}
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+{% endif %}
+{% endblock %}

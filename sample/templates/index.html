@@ -3,7 +3,7 @@
 <div class="row g-4 mb-5">
     <div class="col-md-12">
         <div class="card p-4">
-            <h1 class="display-5 fw-bold mb-3"><span class="text-gradient">sAMPle Search & Discovery</span></h1>
+            <h1 class="display-5 fw-bold mb-3"><span class="text-gradient">Peptide Search</span></h1>
             <p class="lead text-muted mb-0">Retrieve details from consensus datasets via text queries, or execute sequence-based BLAST alignment searches against the structural baseline database.</p>
         </div>
     </div>
@@ -13,19 +13,25 @@
     <!-- Stat Cards -->
     <div class="col-md-4">
         <div class="card p-4 text-center">
-            <h3 class="display-6 fw-bold text-gradient mb-2">{{ "{:,}".format(stats.consensus_count) if stats.consensus_count else stats.consensus_count }}</h3>
+            <h3 class="display-6 fw-bold text-gradient mb-2 stat-counter"
+                style="font-variant-numeric: tabular-nums;"
+                data-target="{{ stats.consensus_count or 0 }}">{{ "{:,}".format(stats.consensus_count) if stats.consensus_count else stats.consensus_count }}</h3>
             <span class="text-uppercase tracking-wider text-muted fs-7">Curated Peptides</span>
         </div>
     </div>
     <div class="col-md-4">
         <div class="card p-4 text-center">
-            <h3 class="display-6 fw-bold text-gradient mb-2">{{ "{:,}".format(stats.activities_count) if stats.activities_count else stats.activities_count }}</h3>
+            <h3 class="display-6 fw-bold text-gradient mb-2 stat-counter"
+                style="font-variant-numeric: tabular-nums;"
+                data-target="{{ stats.activities_count or 0 }}">{{ "{:,}".format(stats.activities_count) if stats.activities_count else stats.activities_count }}</h3>
             <span class="text-uppercase tracking-wider text-muted fs-7">Bioactivity Records</span>
         </div>
     </div>
     <div class="col-md-4">
         <div class="card p-4 text-center">
-            <h3 class="display-6 fw-bold text-gradient mb-2">{{ "{:,}".format(stats.papers_count) if stats.papers_count else stats.papers_count }}</h3>
+            <h3 class="display-6 fw-bold text-gradient mb-2 stat-counter"
+                style="font-variant-numeric: tabular-nums;"
+                data-target="{{ stats.papers_count or 0 }}">{{ "{:,}".format(stats.papers_count) if stats.papers_count else stats.papers_count }}</h3>
             <span class="text-uppercase tracking-wider text-muted fs-7">Literature &amp; Patents</span>
         </div>
     </div>
@@ -50,7 +56,6 @@
                             <option value="text" {% if search_type == 'text' %}selected{% endif %}>Keyword + filters</option>
                             <option value="fulltext" {% if search_type == 'fulltext' %}selected{% endif %}>Full-text (wildcards, AND/OR/NOT)</option>
                             <option value="regex" {% if search_type == 'regex' %}selected{% endif %}>Sequence motif (regex)</option>
-                            <option value="similar" {% if search_type == 'similar' %}selected{% endif %}>Near-identical peptides (PepMatch)</option>
                             <option value="blast" {% if search_type == 'blast' %}selected{% endif %}>BLAST similarity alignment</option>
                             <option value="hmmer" {% if search_type == 'hmmer' %}selected{% endif %}>Family match (HMMER profile scan)</option>
                             <option value="embedding" {% if search_type == 'embedding' %}selected{% endif %}>Embedding match (ESM-2 nearest neighbors)</option>
@@ -63,7 +68,7 @@
                 
                 <!-- Biological Activity Filters -->
                 <div class="row g-3 mt-2">
-                    <div class="col-md-2 col-sm-6">
+                    <div class="col-md-3 col-sm-6">
                         <label class="form-label small text-muted mb-1">Activity Group</label>
                         <select name="activity_group" class="form-select form-select-sm">
                             <option value="">-- All --</option>
@@ -78,15 +83,26 @@
                             <option value="other" {% if activity_group == 'other' %}selected{% endif %}>Other</option>
                         </select>
                     </div>
-                    <div class="col-md-3 col-sm-6">
+                    <div class="col-md-4 col-sm-6">
                         <label class="form-label small text-muted mb-1">Target Organism</label>
-                        <input type="text" name="target" class="form-control form-control-sm" placeholder="e.g. E. coli, S. aureus" value="{{ target }}">
+                        {# Binomial names, because that is how the column stores them: a search for
+                           the abbreviation this box used to suggest ("E. coli") matches nothing,
+                           while "Escherichia coli" matches 28,028 activities. #}
+                        <input type="text" name="target" class="form-control form-control-sm" placeholder="e.g. Escherichia coli, Staphylococcus aureus" value="{{ target }}" list="target-organism-suggestions">
+                        <datalist id="target-organism-suggestions">
+                            <option value="Escherichia coli"></option>
+                            <option value="Staphylococcus aureus"></option>
+                            <option value="Pseudomonas aeruginosa"></option>
+                            <option value="Klebsiella pneumoniae"></option>
+                            <option value="Acinetobacter baumannii"></option>
+                            <option value="Enterococcus faecalis"></option>
+                            <option value="Bacillus subtilis"></option>
+                            <option value="Candida albicans"></option>
+                            <option value="Mycobacterium tuberculosis"></option>
+                            <option value="Salmonella enterica"></option>
+                        </datalist>
                     </div>
                     <div class="col-md-3 col-sm-6">
-                        <label class="form-label small text-muted mb-1">Mechanism of Action</label>
-                        <input type="text" name="mechanism" class="form-control form-control-sm" placeholder="e.g. Pore formation" value="{{ mechanism }}">
-                    </div>
-                    <div class="col-md-2 col-sm-6">
                         <label class="form-label small text-muted mb-1">Metric</label>
                         <select name="metric" class="form-select form-select-sm">
                             <option value="">-- All --</option>
@@ -125,11 +141,41 @@
     </div>
 </div>
 
-{% if query or activity_group or target or mechanism or metric or unit %}
+{% if query or activity_group or target or metric or unit %}
 <div class="row g-4">
     <div class="col-md-12">
         <div class="card p-4">
-            <h2 class="h4 fw-bold mb-4">Search Results (Found: {{ results|length }} records)</h2>
+            {# "Found" used to report the page size, so every result set of 100 or more said
+               "Found: 100 records" whatever it had actually matched. #}
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-4">
+                <div>
+                    <h2 class="h4 fw-bold mb-1">
+                        Search Results
+                        {% if total is not none %}
+                        <span class="text-muted fw-normal">({{ "{:,}".format(total) }} peptide{{ "" if total == 1 else "s" }})</span>
+                        {% else %}
+                        <span class="text-muted fw-normal">({{ results|length }} hit{{ "" if results|length == 1 else "s" }})</span>
+                        {% endif %}
+                    </h2>
+                    {% if total is not none and total > 0 %}
+                    <p class="small text-muted mb-0">
+                        Showing {{ "{:,}".format((page - 1) * per_page + 1) }}&ndash;{{ "{:,}".format([page * per_page, total]|min) }}
+                        of {{ "{:,}".format(total) }}
+                    </p>
+                    {% elif total is none and results %}
+                    <p class="small text-muted mb-0">Every hit this search tool returned is listed.</p>
+                    {% endif %}
+                </div>
+                {% if results %}
+                <div class="btn-group btn-group-sm" role="group" aria-label="Download these results">
+                    <a class="btn btn-outline-primary" href="/search/export?{{ query_string }}&format=json">Download JSON</a>
+                    <a class="btn btn-outline-primary" href="/search/export?{{ query_string }}&format=fasta">Download FASTA</a>
+                </div>
+                {% endif %}
+            </div>
+            {% if total is not none and total > export_limit %}
+            <p class="small text-muted">A download carries the first {{ "{:,}".format(export_limit) }} of these; narrow the search to export it whole.</p>
+            {% endif %}
 
             {% if search_error %}
             {# Regex errors carry the position of the fault, which is the useful part. #}
@@ -138,31 +184,7 @@
             </div>
             {% endif %}
 
-            {% if search_type == 'similar' %}
-            <!-- PepMatch: an exact mismatch count, not an alignment score -->
-            <div class="table-responsive">
-                <table class="table table-hover align-middle">
-                    <thead>
-                        <tr>
-                            <th>Entry ID</th>
-                            <th>Matched Sequence</th>
-                            <th>Mismatches</th>
-                            <th>Identity</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for hit in results %}
-                        <tr>
-                            <td><a href="/search/peptide/{{ hit['entry_id'] }}" class="fw-bold text-decoration-none">{{ hit['entry_id'] }}</a></td>
-                            <td class="font-monospace small">{{ hit['matched_sequence'] }}</td>
-                            <td><span class="badge bg-secondary p-2">{{ hit['mismatches'] }}</span></td>
-                            <td class="fw-bold">{{ hit['identity'] }}%</td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-            {% elif search_type == 'hmmer' %}
+            {% if search_type == 'hmmer' %}
             <!-- HMMER family-profile scan: a family match, not a peptide match, so links go to
                  the family's member listing rather than a single peptide entry. -->
             <div class="table-responsive">
@@ -290,6 +312,35 @@
             </div>
             {% endif %}
             
+            {% if pages > 1 %}
+            {% set window_start = [1, page - 2]|max %}
+            {% set window_end = [pages, page + 2]|min %}
+            <nav aria-label="Search results" class="mt-3">
+                <ul class="pagination pagination-sm justify-content-center mb-0 flex-wrap">
+                    <li class="page-item {% if page == 1 %}disabled{% endif %}">
+                        <a class="page-link" href="/?{{ query_string }}&page=1">First</a>
+                    </li>
+                    <li class="page-item {% if page == 1 %}disabled{% endif %}">
+                        <a class="page-link" href="/?{{ query_string }}&page={{ page - 1 }}">Previous</a>
+                    </li>
+                    {% if window_start > 1 %}<li class="page-item disabled"><span class="page-link">&hellip;</span></li>{% endif %}
+                    {% for p in range(window_start, window_end + 1) %}
+                    <li class="page-item {% if p == page %}active{% endif %}">
+                        <a class="page-link" href="/?{{ query_string }}&page={{ p }}">{{ p }}</a>
+                    </li>
+                    {% endfor %}
+                    {% if window_end < pages %}<li class="page-item disabled"><span class="page-link">&hellip;</span></li>{% endif %}
+                    <li class="page-item {% if page == pages %}disabled{% endif %}">
+                        <a class="page-link" href="/?{{ query_string }}&page={{ page + 1 }}">Next</a>
+                    </li>
+                    <li class="page-item {% if page == pages %}disabled{% endif %}">
+                        <a class="page-link" href="/?{{ query_string }}&page={{ pages }}">Last</a>
+                    </li>
+                </ul>
+                <p class="text-center text-muted small mt-2 mb-0">Page {{ "{:,}".format(page) }} of {{ "{:,}".format(pages) }}</p>
+            </nav>
+            {% endif %}
+
             {% if not results %}
             <div class="text-center py-5 text-muted">
                 <p class="mb-0">No matching peptide entries found.</p>
@@ -343,6 +394,33 @@
                 `;
             }
         });
+
+        // Animate index KPI stat counters from 0 to their final counts on page load.
+        const counters = document.querySelectorAll('.stat-counter[data-target]');
+        const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (counters.length && !reduceMotion) {
+            const duration = 1100;
+            const startTime = performance.now();
+            const items = Array.from(counters)
+                .map((el) => ({ el, target: parseInt(el.getAttribute('data-target') || '0', 10) }))
+                .filter((it) => Number.isFinite(it.target) && it.target > 0);
+
+            if (items.length) {
+                items.forEach(({ el }) => { el.textContent = '0'; });
+                const step = (now) => {
+                    const progress = Math.min(1, (now - startTime) / duration);
+                    const eased = 1 - Math.pow(1 - progress, 3);
+                    items.forEach(({ el, target }) => {
+                        const current = progress >= 1 ? target : Math.floor(target * eased);
+                        el.textContent = current.toLocaleString('en-US');
+                    });
+                    if (progress < 1) {
+                        requestAnimationFrame(step);
+                    }
+                };
+                requestAnimationFrame(step);
+            }
+        }
     });
 </script>
 {% endblock %}

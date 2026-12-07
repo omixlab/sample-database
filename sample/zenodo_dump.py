@@ -14,7 +14,12 @@ exited 0, which is exactly why its defects survived so long:
   reader cannot detect.
 * **Nothing was versioned.** The tarball was always ``zenodo_dump.tar.gz``, so two different
   releases were indistinguishable by name or by content inspection; there was no ``VERSION`` file
-  and no manifest.
+  and no manifest. The published artifact is now ``sAMPle-version-<version>.tar.gz`` and unpacks
+  to a directory of that name, so a download is self-identifying once it leaves this repository.
+* **There was nothing to read before downloading.** Zenodo lists a record's files by name, which
+  for this archive is a tarball and a checksum. :mod:`sample.zenodo_index` renders a landing page
+  from the manifest on every build -- file tree, per-entry explanations and how to verify the
+  download -- written both into the archive and beside the tarball for upload.
 * **``environment.yml`` is a symlink** into ``environments/``, and that directory was never
   copied -- so the archive's one environment specification pointed at a file the archive did not
   contain. Copied with symlinks resolved, and ``environments/`` is now included.
@@ -28,6 +33,9 @@ The version lives in three places that nothing kept aligned (``pyproject.toml``,
 proceed when they disagree**, rather than picking one and letting the drift widen; ``--bump``
 writes all three together.
 """
+import contextlib
+import errno
+import fcntl
 import hashlib
 import json
 import logging
@@ -37,6 +45,8 @@ import shutil
 import subprocess
 import time
 from typing import Any, Dict, List, Optional, Tuple
+
+from sample import zenodo_index
 
 logger = logging.getLogger("sample.zenodo_dump")
 
@@ -92,11 +102,59 @@ VERSION_SITES: Tuple[Tuple[str, str, str], ...] = (
     ("docs/conf.py", r"(?m)^version = '(\d+\.\d+)'$", "version = '{mm}'"),
 )
 
+#: Published-artifact basename, before the version. The build directory keeps its own name;
+#: this is what a downloader sees, so it carries the project name rather than this module's.
+RELEASE_PREFIX = "sAMPle-version-"
+
 VALID_BUMPS = ("major", "minor", "patch")
 
 
 class VersionDrift(RuntimeError):
     """Raised when the version strings in the repository disagree with each other."""
+
+
+class BuildInProgress(RuntimeError):
+    """Raised when another build already holds the archive lock."""
+
+
+@contextlib.contextmanager
+def archive_lock(data_dir: str, enabled: bool = True):
+    """
+    Hold an exclusive lock on the archive for the duration of a build.
+
+    Two overlapping builds rsync into the same directory and write the same tarball, and the
+    damage is invisible afterwards: each computes its checksum over a file the other is still
+    writing, so the archive ships with a sidecar that does not match it. Both builds still exit 0.
+    An advisory ``flock`` is used rather than a lock file guarded by existence, so a build killed
+    mid-run leaves nothing behind for the next one to clear.
+
+    :param data_dir: ``data/``; the lock lives beside the archive it guards.
+    :param enabled: ``False`` skips locking, for a read-only dry run.
+    :raises BuildInProgress: When another process holds the lock.
+    """
+    if not enabled:
+        yield None
+        return
+    os.makedirs(data_dir, exist_ok=True)
+    path = os.path.join(data_dir, ".zenodo_dump.lock")
+    handle = open(path, "w", encoding="utf-8")
+    try:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                raise
+            raise BuildInProgress(
+                f"Another archive build holds {path}. Two builds writing one archive interleave "
+                "their rsyncs and overwrite each other's tarball, and the result looks like a "
+                "clean build. Wait for the running one to finish, then re-run.") from exc
+        handle.write(f"{os.getpid()}\n")
+        handle.flush()
+        yield path
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
 
 
 def parse_version(text: str) -> Tuple[int, int, int]:
@@ -293,8 +351,8 @@ def build(root: str = ".", data_dir: Optional[str] = None, dump_dir: Optional[st
     :param root: Repository root.
     :param data_dir: ``data/`` location; ``<root>/data`` when omitted.
     :param dump_dir: Archive directory; ``<data_dir>/zenodo_dump`` when omitted.
-    :param tarball: Tarball path; ``<data_dir>/zenodo_dump-v<version>.tar.gz`` when omitted, so two
-        releases cannot share a filename.
+    :param tarball: Tarball path; ``<data_dir>/sAMPle-version-<version>.tar.gz`` when omitted, so
+        two releases cannot share a filename. The archive unpacks to a directory of the same name.
     :param bump: ``major``, ``minor`` or ``patch`` -- bump the version before building. Mutually
         exclusive with ``set_version``.
     :param set_version: An explicit version to write before building.
@@ -315,6 +373,19 @@ def build(root: str = ".", data_dir: Optional[str] = None, dump_dir: Optional[st
     data_dir = os.path.abspath(data_dir or os.path.join(root, "data"))
     dump_dir = os.path.abspath(dump_dir or os.path.join(data_dir, "zenodo_dump"))
 
+    lock = archive_lock(data_dir, enabled=not dry_run)
+    lock.__enter__()
+    try:
+        return _build_locked(root, data_dir, dump_dir, tarball, bump, set_version,
+                             include_retired, archive, dry_run)
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _build_locked(root: str, data_dir: str, dump_dir: str, tarball: Optional[str],
+                  bump: Optional[str], set_version: Optional[str], include_retired: bool,
+                  archive: bool, dry_run: bool) -> Dict[str, Any]:
+    """The body of :func:`build`, run while the archive lock is held."""
     current = read_version(root)
     version = current
     version_files: List[str] = []
@@ -384,7 +455,7 @@ def build(root: str = ".", data_dir: Optional[str] = None, dump_dir: Optional[st
     expected_top = (set(RELEASE_TREES)
                     | {os.path.basename(p) for p in DATA_FILES}
                     | {p.split("/")[0] for p in REPO_PATHS}
-                    | {"VERSION", "MANIFEST.json"})
+                    | {"VERSION", "MANIFEST.json", "index.html"})
     pruned: List[str] = []
     if os.path.isdir(dump_dir):
         for name in sorted(os.listdir(dump_dir)):
@@ -419,18 +490,46 @@ def build(root: str = ".", data_dir: Optional[str] = None, dump_dir: Optional[st
         with open(os.path.join(dump_dir, "MANIFEST.json"), "w", encoding="utf-8") as handle:
             json.dump(manifest, handle, indent=2, sort_keys=True)
 
-    tarball_path = tarball or os.path.join(data_dir, f"zenodo_dump-v{version}.tar.gz")
+    release_name = f"{RELEASE_PREFIX}{version}"
+    tarball_path = tarball or os.path.join(data_dir, release_name + ".tar.gz")
     tarball_hash = None
+
+    # The landing page goes in BEFORE the tarball, or it would not be inside it. It therefore
+    # cannot carry the tarball's checksum, which does not exist yet; the copy written beside the
+    # tarball afterwards does. That copy is the one uploaded to the record, because a landing page
+    # readable only after downloading and unpacking 7 GB is not a landing page.
+    if not dry_run:
+        undocumented = zenodo_index.check_documented(contents)
+        if undocumented:
+            logger.warning("Archive entries with no description on the landing page: %s",
+                           ", ".join(undocumented))
+        unexplained = zenodo_index.undescribed_rows(dump_dir)
+        if unexplained:
+            logger.warning("%d file(s) will appear on the landing page with no explanation: %s",
+                           len(unexplained), ", ".join(unexplained[:20]))
+        zenodo_index.write(dump_dir, manifest, tarball=tarball_path)
+        logger.info("Wrote landing page %s", os.path.join(dump_dir, "index.html"))
+
     if archive and not dry_run:
         logger.info("Creating %s ...", tarball_path)
+        # --transform renames the single top-level directory inside the archive, so unpacking
+        # `sAMPle-version-1.0.0.tar.gz` yields `sAMPle-version-1.0.0/` rather than the build
+        # directory's name. The working directory stays `zenodo_dump/`; only the published
+        # artifact is named for the release.
         subprocess.run(
-            ["tar", "-czf", tarball_path, "-C", os.path.dirname(dump_dir),
-             os.path.basename(dump_dir)], check=True)
+            ["tar", "-czf", tarball_path,
+             "--transform", f"s|^{os.path.basename(dump_dir)}|{release_name}|",
+             "-C", os.path.dirname(dump_dir), os.path.basename(dump_dir)], check=True)
         tarball_hash = sha256(tarball_path)
         with open(tarball_path + ".sha256", "w", encoding="utf-8") as handle:
             handle.write(f"{tarball_hash}  {os.path.basename(tarball_path)}\n")
         logger.info("Archive %s (%.2f GB), sha256 %s", tarball_path,
                     os.path.getsize(tarball_path) / 1e9, tarball_hash)
+        # Now that the checksum exists, the uploadable copy can state how to verify the download.
+        zenodo_index.write(dump_dir, manifest, tarball=tarball_path,
+                           tarball_sha256=tarball_hash,
+                           tarball_bytes=os.path.getsize(tarball_path),
+                           also=os.path.join(data_dir, release_name + ".index.html"))
 
     total_files = sum(entry["files"] for entry in contents.values())
     total_bytes = sum(entry["bytes"] for entry in contents.values())

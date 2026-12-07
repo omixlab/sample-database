@@ -1,0 +1,477 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <div class="d-flex gap-2 flex-wrap">
+        <a href="/admin/pdf-jobs" class="btn btn-outline-secondary btn-sm">&larr; Back to PDF Jobs</a>
+        <a href="/admin" class="btn btn-outline-secondary btn-sm">Administration</a>
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+        {% if job.pipeline_status in ('failed', 'queued', 'running') %}
+        <form method="post" action="/admin/pdf-jobs/{{ job.job_id }}/retry" class="m-0">
+            <button type="submit" class="btn btn-outline-warning btn-sm">Re-run Extraction</button>
+        </form>
+        {% endif %}
+        <a href="/admin/pdf-jobs/{{ job.job_id }}/pdf" target="_blank" rel="noopener noreferrer"
+           class="btn btn-outline-primary btn-sm">Open Uploaded PDF &#8599;</a>
+        <a href="/submissions/job/{{ job.job_id }}" target="_blank" rel="noopener noreferrer"
+           class="btn btn-outline-info btn-sm">Public Status Page &#8599;</a>
+    </div>
+</div>
+
+{% if message %}<div class="alert alert-success" role="status">{{ message }}</div>{% endif %}
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+
+<div class="row g-4 mb-4">
+    <div class="col-lg-8">
+        <div class="card p-4 h-100">
+            <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
+                <h1 class="h4 fw-bold mb-0 font-monospace">{{ job.job_id }}</h1>
+                <span class="badge bg-info-subtle text-info-emphasis border">{{ job.pipeline_status }}</span>
+                <span class="badge {{ 'bg-warning text-dark' if job.admin_status == 'pending' else ('bg-danger' if job.admin_status == 'rejected' else 'bg-success') }}">
+                    {{ job.admin_status }}
+                </span>
+            </div>
+            <p class="small text-muted mb-2">
+                File: <strong>{{ job.filename }}</strong> &middot;
+                Contributor: <strong>{{ job.submitter_name }}</strong> ({{ job.submitter_institution }})
+                {% if job.submitter_email %}&middot; <a href="mailto:{{ job.submitter_email }}">{{ job.submitter_email }}</a>{% endif %}
+            </p>
+            <div class="bg-body-tertiary rounded p-2 small mb-3">
+                <div><strong>Reference:</strong> {{ job.reference }}</div>
+                {% if job.doi or job.pmid %}
+                <div class="d-flex gap-2 flex-wrap mt-1">
+                    {% if job.doi %}
+                    <a href="https://doi.org/{{ job.doi }}" target="_blank" rel="noopener" class="badge bg-primary-subtle text-primary-emphasis text-decoration-none">
+                        DOI: {{ job.doi }} &#8599;
+                    </a>
+                    {% endif %}
+                    {% if job.pmid %}
+                    <a href="https://pubmed.ncbi.nlm.nih.gov/{{ job.pmid }}/" target="_blank" rel="noopener" class="badge bg-primary-subtle text-primary-emphasis text-decoration-none">
+                        PMID: {{ job.pmid }} &#8599;
+                    </a>
+                    {% endif %}
+                </div>
+                {% endif %}
+            </div>
+            {% if job.notes %}
+            <div class="bg-body-tertiary rounded p-2 small mb-3">
+                <strong>Contributor notes:</strong> {{ job.notes }}
+            </div>
+            {% endif %}
+
+            <h2 class="h6 fw-bold text-uppercase text-muted mb-2">Pipeline Stage Log</h2>
+            {% if job.error %}
+            <div class="alert alert-danger small py-2 mb-3" role="alert">
+                <strong>Pipeline Error:</strong> {{ job.error }}
+            </div>
+            {% endif %}
+            <ul class="list-group list-group-flush small">
+                {% for st in job.stages %}
+                <li class="list-group-item bg-transparent px-0 d-flex justify-content-between align-items-start gap-2">
+                    <div>
+                        <strong>{{ st.label or st.stage }}</strong>
+                        {% if st.detail %}<div class="text-muted">{{ st.detail }}</div>{% endif %}
+                    </div>
+                    <span class="badge {{ 'bg-success' if st.status == 'done' else ('bg-danger' if st.status == 'failed' else ('bg-secondary' if st.status == 'skipped' else 'bg-warning text-dark')) }}">
+                        {{ st.status }}
+                    </span>
+                </li>
+                {% endfor %}
+            </ul>
+            {% if extract_log or enrich_log %}
+            <details class="mt-3">
+                <summary class="small text-muted fw-semibold" style="cursor: pointer;">Show Subprocess Worker Log</summary>
+                {% if extract_log %}
+                <div class="small text-muted mt-2 mb-1">Extraction log:</div>
+                <pre class="small mb-2" style="max-height: 220px; overflow: auto;">{{ extract_log }}</pre>
+                {% endif %}
+                {% if enrich_log %}
+                <div class="small text-muted mt-2 mb-1">Enrichment log:</div>
+                <pre class="small mb-0" style="max-height: 220px; overflow: auto;">{{ enrich_log }}</pre>
+                {% endif %}
+            </details>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card p-4 h-100">
+            <h2 class="h5 fw-bold mb-2">Decline Submission</h2>
+            <p class="small text-muted">
+                Your response will be displayed to the contributor at <code>/submissions/job/{{ job.job_id }}</code>.
+            </p>
+            <form method="post" action="/admin/pdf-jobs/{{ job.job_id }}/reject">
+                <div class="mb-3">
+                    <label for="reject_resp" class="form-label small text-muted text-uppercase fw-bold">Response to Contributor</label>
+                    <textarea id="reject_resp" name="admin_response" class="form-control form-control-sm" rows="4"
+                              placeholder="Explain why this PDF submission was declined...">{{ job.admin_response or '' }}</textarea>
+                </div>
+                <button type="submit" class="btn btn-outline-danger btn-sm w-100">Decline &amp; Send Response</button>
+            </form>
+        </div>
+    </div>
+</div>
+
+{% if job.outcomes %}
+<div class="card p-4 mb-4">
+    <h2 class="h5 fw-bold mb-2">Published Entries &amp; Enrichment Status</h2>
+    <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Entry ID</th>
+                    <th>Assignment</th>
+                    <th>Activities</th>
+                    <th>Descriptors</th>
+                    <th>Structure</th>
+                    <th>Domains &amp; Family</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for o in job.outcomes %}
+                <tr>
+                    <td><a href="/search/peptide/{{ o.entry_id }}" target="_blank" class="font-monospace fw-bold">{{ o.entry_id }} &#8599;</a></td>
+                    <td>
+                        {% if o.disposition == 'new_entry' %}
+                        <span class="badge bg-success">New Entry</span>
+                        {% else %}
+                        <span class="badge bg-info text-dark">Existing Entry</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ o.activities_added }}</td>
+                    <td class="small">{{ o.enrichment.descriptors if o.enrichment else '—' }}</td>
+                    <td class="small">{{ o.enrichment.structure if o.enrichment else '—' }}</td>
+                    <td class="small">{{ o.enrichment.domains_family if o.enrichment else '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+
+<!-- Review & Approve Extracted Candidates (M x N Editor) -->
+<div class="card p-4">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+        <div>
+            <h2 class="h5 fw-bold mb-1">Review Extracted Candidates (Peptides &times; Activities) &amp; Approve</h2>
+            <p class="small text-muted mb-0">
+                Review, edit, add, or remove extracted peptides and their multiple biological activities below.
+                Every activity is linked to a DOI / PMID reference. Existing sequences merge into their existing
+                <code>SAMPLE</code> entry; novel sequences receive a new sequential <code>SAMPLE</code> ID followed by
+                background enrichment.
+            </p>
+        </div>
+        <button type="button" class="btn btn-outline-primary btn-sm" id="addCandidateBtn">
+            + Add Peptide Candidate
+        </button>
+    </div>
+
+    <form id="pdfApproveForm" method="post" action="/admin/pdf-jobs/{{ job.job_id }}/approve">
+        <!-- Paper-level reference (with bidirectional DOI <-> PMID search) -->
+        <div class="border rounded p-3 bg-body-tertiary mb-3 mt-3">
+            <h3 class="h6 fw-bold text-uppercase text-muted mb-2">Paper Reference (Default for Extracted Activities)</h3>
+            <div class="row g-2">
+                <div class="col-md-4">
+                    <label class="form-label small text-muted mb-1">Paper DOI (auto-searches PMID)</label>
+                    <input class="form-control form-control-sm font-monospace" id="jobDoi" name="doi" value="{{ job.doi or '' }}">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small text-muted mb-1">Paper PMID (auto-searches DOI)</label>
+                    <input class="form-control form-control-sm font-monospace" id="jobPmid" name="pmid" value="{{ job.pmid or '' }}">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small text-muted mb-1">Paper Reference / Citation</label>
+                    <input class="form-control form-control-sm" id="jobRef" name="reference" value="{{ job.reference or '' }}" required>
+                </div>
+                <div class="col-md-2 d-flex align-items-end">
+                    <button type="button" class="btn btn-outline-primary btn-sm w-100" id="jobRefLookupBtn">
+                        Search DOI &harr; PMID
+                    </button>
+                </div>
+            </div>
+            <div id="jobRefStatus" class="small text-muted mt-1"></div>
+        </div>
+
+        <!-- M x N Structured Editor -->
+        <div id="candidatesEditor" class="d-flex flex-column gap-3 mb-3"></div>
+
+        <!-- Raw JSON synchronized with editor -->
+        <details class="mb-3">
+            <summary class="small text-muted fw-semibold" style="cursor: pointer;">
+                Advanced: Raw Candidates JSON (<span id="rawCandidateCount">{{ job.extracted|length }}</span> extracted)
+            </summary>
+            <div class="mt-2">
+                <textarea id="candidates_json" name="candidates_json" rows="10"
+                          class="form-control font-monospace small">{{ job.extracted | tojson(indent=2) }}</textarea>
+            </div>
+        </details>
+
+        <div class="row g-3 align-items-end">
+            <div class="col-md-8">
+                <label for="approve_resp" class="form-label small text-muted text-uppercase fw-bold">
+                    Administrator Response (shown on public job status page)
+                </label>
+                <input id="approve_resp" name="admin_response" class="form-control form-control-sm"
+                       value="{{ job.admin_response or '' }}"
+                       placeholder="e.g. Verified Table 2 against the PDF; added new entries and ran structure/family enrichment.">
+            </div>
+            <div class="col-md-4">
+                <button type="submit" class="btn btn-success btn-sm w-100">
+                    Approve, Publish &amp; Run Enrichment
+                </button>
+            </div>
+        </div>
+    </form>
+</div>
+
+<script id="initialExtractedData" type="application/json">{{ job.extracted | tojson }}</script>
+<script src="/static/js/ref_lookup.js"></script>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const formEl = document.getElementById("pdfApproveForm");
+    const editorEl = document.getElementById("candidatesEditor");
+    const rawJsonEl = document.getElementById("candidates_json");
+    const rawCountEl = document.getElementById("rawCandidateCount");
+    const addCandidateBtn = document.getElementById("addCandidateBtn");
+    const jobDoi = document.getElementById("jobDoi");
+    const jobPmid = document.getElementById("jobPmid");
+    const jobRef = document.getElementById("jobRef");
+
+    if (window.SampleRefLookup) {
+        window.SampleRefLookup.bindPair({
+            doiInput: jobDoi,
+            pmidInput: jobPmid,
+            refInput: jobRef,
+            statusEl: document.getElementById("jobRefStatus"),
+            lookupBtn: document.getElementById("jobRefLookupBtn"),
+        });
+    }
+
+    let syncingFromRaw = false;
+
+    function createActivityRow(act = {}) {
+        const row = document.createElement("div");
+        row.className = "border rounded p-2 bg-body-tertiary pdf-act-row";
+        row.innerHTML = `
+            <div class="row g-2 align-items-end">
+                <div class="col-md-2">
+                    <label class="form-label small text-muted mb-0">Group</label>
+                    <input class="form-control form-control-sm" data-act="activity_group" placeholder="antibacterial">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small text-muted mb-0">Target Organism / Cell Line</label>
+                    <input class="form-control form-control-sm" data-act="target_organism" placeholder="Escherichia coli">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small text-muted mb-0">Metric</label>
+                    <input class="form-control form-control-sm" data-act="activity_type" placeholder="MIC">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small text-muted mb-0">Value</label>
+                    <input class="form-control form-control-sm font-monospace" data-act="value_lower" placeholder="4.0">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small text-muted mb-0">Unit</label>
+                    <input class="form-control form-control-sm font-monospace" data-act="activity_unit" placeholder="uM">
+                </div>
+                <div class="col-md-1 text-end">
+                    <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 remove-act-btn" title="Remove activity">&times;</button>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small text-muted mb-0">Mechanism of Action</label>
+                    <input class="form-control form-control-sm" data-act="mechanism_of_action" placeholder="Optional">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small text-muted mb-0">Activity DOI</label>
+                    <input class="form-control form-control-sm font-monospace" data-act="doi" placeholder="Inherits paper DOI">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small text-muted mb-0">Activity PMID</label>
+                    <input class="form-control form-control-sm font-monospace" data-act="pmid" placeholder="Inherits PMID">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small text-muted mb-0">Activity Reference</label>
+                    <input class="form-control form-control-sm" data-act="reference" placeholder="Inherits paper ref">
+                </div>
+            </div>
+            <div class="small text-muted act-ref-status mt-1"></div>
+        `;
+        const val = act.value_lower !== undefined && act.value_lower !== null ? act.value_lower : (act.value !== undefined && act.value !== null ? act.value : "");
+        const set = (k, v) => { row.querySelector(`[data-act="${k}"]`).value = v ? String(v) : ""; };
+        set("activity_group", act.activity_group || act.target_group || "");
+        set("target_organism", act.target_organism || act.target_cell_line || "");
+        set("activity_type", act.activity_type || "");
+        set("value_lower", val === 0 ? "0" : val);
+        set("activity_unit", act.activity_unit || act.unit || "");
+        set("mechanism_of_action", act.mechanism_of_action || "");
+        set("doi", act.doi || jobDoi.value.trim());
+        set("pmid", act.pmid || jobPmid.value.trim());
+        set("reference", act.reference || jobRef.value.trim());
+
+        if (window.SampleRefLookup) {
+            window.SampleRefLookup.bindPair({
+                doiInput: row.querySelector('[data-act="doi"]'),
+                pmidInput: row.querySelector('[data-act="pmid"]'),
+                refInput: row.querySelector('[data-act="reference"]'),
+                statusEl: row.querySelector(".act-ref-status"),
+                onChange: syncEditorToRaw,
+            });
+        }
+        row.querySelectorAll("input").forEach((inp) => {
+            inp.addEventListener("input", syncEditorToRaw);
+        });
+        row.querySelector(".remove-act-btn").addEventListener("click", () => {
+            row.remove();
+            syncEditorToRaw();
+        });
+        return row;
+    }
+
+    function createCandidateCard(cand = {}) {
+        const card = document.createElement("div");
+        card.className = "border rounded p-3 pdf-cand-card";
+        const matched = cand.matched_entry_id
+            ? `<span class="badge bg-info-subtle text-info-emphasis border border-info">Matches ${cand.matched_entry_id}</span>`
+            : `<span class="badge bg-success-subtle text-success-emphasis border border-success">Novel peptide</span>`;
+        card.innerHTML = `
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="fw-bold small text-uppercase text-muted cand-title">Peptide</span>
+                    ${matched}
+                </div>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 add-act-btn">+ Add Activity</button>
+                    <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 remove-cand-btn">Remove Peptide</button>
+                </div>
+            </div>
+            <div class="row g-2 mb-3">
+                <div class="col-md-5">
+                    <label class="form-label small text-muted mb-0">Amino Acid Sequence</label>
+                    <input class="form-control form-control-sm font-monospace" data-pep="peptide_sequence" placeholder="GIGKFLHSAKKFGKAFVGEIMNS">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small text-muted mb-0">Peptide Name</label>
+                    <input class="form-control form-control-sm" data-pep="peptide_name" placeholder="e.g. Magainin 2">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small text-muted mb-0">Source Organism</label>
+                    <input class="form-control form-control-sm" data-pep="source_organism" placeholder="e.g. Synthetic">
+                </div>
+            </div>
+            <div class="small fw-semibold text-muted text-uppercase mb-2">Biological Activities</div>
+            <div class="d-flex flex-column gap-2 cand-acts"></div>
+        `;
+        card.dataset.matchedEntryId = cand.matched_entry_id || "";
+        card.querySelector('[data-pep="peptide_sequence"]').value = cand.peptide_sequence || cand.sequence || "";
+        card.querySelector('[data-pep="peptide_name"]').value = cand.peptide_name || "";
+        card.querySelector('[data-pep="source_organism"]').value = cand.source_organism || "";
+
+        const actsBox = card.querySelector(".cand-acts");
+        const acts = cand.biological_activities || [];
+        if (acts.length) {
+            acts.forEach((a) => actsBox.appendChild(createActivityRow(a)));
+        } else {
+            actsBox.appendChild(createActivityRow({}));
+        }
+
+        card.querySelectorAll("[data-pep]").forEach((inp) => {
+            inp.addEventListener("input", syncEditorToRaw);
+        });
+        card.querySelector(".add-act-btn").addEventListener("click", () => {
+            actsBox.appendChild(createActivityRow({}));
+            syncEditorToRaw();
+        });
+        card.querySelector(".remove-cand-btn").addEventListener("click", () => {
+            card.remove();
+            refreshCandTitles();
+            syncEditorToRaw();
+        });
+        return card;
+    }
+
+    function refreshCandTitles() {
+        [...editorEl.querySelectorAll(".pdf-cand-card")].forEach((c, idx) => {
+            c.querySelector(".cand-title").textContent = `Peptide #${idx + 1}`;
+        });
+    }
+
+    function serializeEditor() {
+        const out = [];
+        editorEl.querySelectorAll(".pdf-cand-card").forEach((c) => {
+            const acts = [];
+            c.querySelectorAll(".pdf-act-row").forEach((r) => {
+                const g = (k) => (r.querySelector(`[data-act="${k}"]`).value || "").trim();
+                const rawVal = g("value_lower");
+                const numVal = rawVal === "" ? null : (isNaN(Number(rawVal)) ? rawVal : Number(rawVal));
+                const obj = {
+                    activity_group: g("activity_group") || "antimicrobial",
+                    target_organism: g("target_organism"),
+                    activity_type: g("activity_type"),
+                    value_lower: numVal,
+                    activity_unit: g("activity_unit"),
+                    mechanism_of_action: g("mechanism_of_action"),
+                    doi: g("doi") || jobDoi.value.trim() || null,
+                    pmid: g("pmid") || jobPmid.value.trim() || null,
+                    reference: g("reference") || jobRef.value.trim(),
+                };
+                if (obj.target_organism || obj.activity_type || obj.value_lower !== null || obj.mechanism_of_action) {
+                    acts.push(obj);
+                }
+            });
+            const p = (k) => (c.querySelector(`[data-pep="${k}"]`).value || "").trim();
+            out.push({
+                peptide_sequence: p("peptide_sequence"),
+                peptide_name: p("peptide_name"),
+                source_organism: p("source_organism"),
+                matched_entry_id: c.dataset.matchedEntryId || null,
+                biological_activities: acts,
+            });
+        });
+        return out;
+    }
+
+    function syncEditorToRaw() {
+        if (syncingFromRaw) return;
+        const arr = serializeEditor();
+        rawJsonEl.value = JSON.stringify(arr, null, 2);
+        rawCountEl.textContent = String(arr.length);
+    }
+
+    function renderEditor(list) {
+        syncingFromRaw = true;
+        editorEl.innerHTML = "";
+        (list || []).forEach((cand) => editorEl.appendChild(createCandidateCard(cand)));
+        refreshCandTitles();
+        rawCountEl.textContent = String((list || []).length);
+        syncingFromRaw = false;
+    }
+
+    const initial = JSON.parse(document.getElementById("initialExtractedData").textContent || "[]");
+    renderEditor(initial);
+    if (initial.length) syncEditorToRaw();
+
+    addCandidateBtn.addEventListener("click", () => {
+        editorEl.appendChild(createCandidateCard({}));
+        refreshCandTitles();
+        syncEditorToRaw();
+    });
+
+    rawJsonEl.addEventListener("change", () => {
+        try {
+            const parsed = JSON.parse(rawJsonEl.value || "[]");
+            if (Array.isArray(parsed)) {
+                renderEditor(parsed);
+            }
+        } catch (_) {}
+    });
+
+    formEl.addEventListener("submit", () => {
+        // Only overwrite rawJsonEl if user didn't leave invalid manual edits while focused in rawJsonEl
+        if (document.activeElement !== rawJsonEl) {
+            syncEditorToRaw();
+        }
+    });
+});
+</script>
+{% endblock %}

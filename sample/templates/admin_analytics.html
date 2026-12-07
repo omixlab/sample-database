@@ -1,0 +1,282 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card p-4 mb-4">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+        <div>
+            <h1 class="display-6 fw-bold mb-1"><span class="text-gradient">Live Analytics</span></h1>
+            <p class="text-muted mb-0">
+                Where requests arrive from, when they arrive, what they ask for, and what the
+                server process tree is holding in memory.
+            </p>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <select id="windowSelect" class="form-select form-select-sm" style="width:auto;">
+                <option value="1">Last hour</option>
+                <option value="24" selected>Last 24 hours</option>
+                <option value="168">Last 7 days</option>
+                <option value="720">Last 30 days</option>
+            </select>
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" id="liveToggle" checked>
+                <label class="form-check-label small" for="liveToggle">Live</label>
+            </div>
+        </div>
+    </div>
+    <p class="small text-muted mb-0 mt-2" id="lastUpdated">Loading…</p>
+</div>
+
+<!-- Headline counters -->
+<div class="row g-3 mb-4" id="summaryCards">
+    {% for key, label in [('requests','Requests'), ('visitors','Unique visitors'),
+                          ('errors','Server errors'), ('avg_ms','Mean response')] %}
+    <div class="col-6 col-lg-3">
+        <div class="card p-3 h-100 text-center">
+            <div class="small text-muted text-uppercase fw-bold">{{ label }}</div>
+            <div class="display-6 fw-bold" id="stat-{{ key }}">—</div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+<!-- World map -->
+<div class="card p-4 mb-4">
+    <h2 class="h5 fw-bold mb-1">Request origin</h2>
+    <p class="small text-muted mb-3">
+        Country is read from Cloudflare's <code>CF-IPCountry</code> header on each request. No IP
+        address is stored and no geolocation service is contacted.
+    </p>
+    <div id="worldMap" style="height: 460px;"></div>
+    <p class="small text-muted mb-0 mt-2" id="unmappedNote"></p>
+</div>
+
+<!-- Time series -->
+<div class="card p-4 mb-4">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <div>
+            <h2 class="h5 fw-bold mb-0">Access over time</h2>
+            <p class="small text-muted mb-0">Requests, unique visitors and server errors per bucket.</p>
+        </div>
+        <select id="bucketSelect" class="form-select form-select-sm" style="width:auto;">
+            <option value="minute">Per minute</option>
+            <option value="hour" selected>Per hour</option>
+            <option value="day">Per day</option>
+            <option value="week">Per week</option>
+            <option value="month">Per month</option>
+        </select>
+    </div>
+    <div id="timeSeries" style="height: 340px;"></div>
+</div>
+
+<div class="row g-4 mb-4">
+    <!-- Most used resources -->
+    <div class="col-lg-7">
+        <div class="card p-4 h-100">
+            <h2 class="h5 fw-bold mb-3">Most used resources</h2>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr class="small text-uppercase text-muted">
+                        <th>Resource</th><th class="text-end">Requests</th>
+                        <th class="text-end">Visitors</th><th class="text-end">Mean ms</th>
+                        <th class="text-end">4xx/5xx</th>
+                    </tr></thead>
+                    <tbody class="small" id="resourceRows"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <!-- Latest accesses -->
+    <div class="col-lg-5">
+        <div class="card p-4 h-100">
+            <h2 class="h5 fw-bold mb-3">Latest accesses</h2>
+            <div class="table-responsive" style="max-height: 420px; overflow-y: auto;">
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr class="small text-uppercase text-muted">
+                        <th>Time (UTC)</th><th>From</th><th>Resource</th><th class="text-end">Status</th>
+                    </tr></thead>
+                    <tbody class="small" id="recentRows"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Memory -->
+<div class="card p-4 mb-4">
+    <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-1">
+        <h2 class="h5 fw-bold mb-0">Server memory</h2>
+        <span class="small text-muted" id="memoryHeadline">—</span>
+    </div>
+    <p class="small text-muted mb-3" id="memoryNote"></p>
+    <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+            <thead><tr class="small text-uppercase text-muted">
+                <th>PID</th><th>Process</th><th class="text-end">Memory</th>
+                <th class="text-end">RSS</th><th>Command</th>
+            </tr></thead>
+            <tbody class="small" id="memoryRows"></tbody>
+        </table>
+    </div>
+</div>
+
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
+<script>
+(function () {
+    "use strict";
+    const esc = (v) => String(v === null || v === undefined ? "" : v)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+    const isDark = () => document.documentElement.getAttribute("data-bs-theme") === "dark";
+    const paper = () => (isDark() ? "#0f172a" : "#ffffff");
+    const ink = () => (isDark() ? "#e2e8f0" : "#334155");
+
+    function layoutBase(extra) {
+        return Object.assign({
+            paper_bgcolor: paper(), plot_bgcolor: paper(),
+            font: { color: ink(), size: 12 },
+            margin: { l: 50, r: 20, t: 20, b: 40 },
+        }, extra || {});
+    }
+
+    function renderMap(countries) {
+        const el = document.getElementById("worldMap");
+        if (!countries.length) {
+            el.innerHTML = '<p class="text-muted small mb-0">No requests with a country in this window.</p>';
+            return;
+        }
+        // Choropleth for volume, plus a point layer so a single recent hit in a small country
+        // is still visible at world zoom.
+        const choropleth = {
+            type: "choropleth", locationmode: "ISO-3",
+            locations: countries.map((c) => c.iso3),
+            z: countries.map((c) => c.requests),
+            text: countries.map((c) => `${c.name}<br>${c.requests} requests<br>${c.visitors} visitors<br>last: ${c.last_seen}`),
+            hoverinfo: "text",
+            colorscale: [[0, "#e0f2fe"], [0.5, "#0ea5e9"], [1, "#0f766e"]],
+            colorbar: { title: "Requests", thickness: 12 },
+            marker: { line: { color: isDark() ? "#334155" : "#cbd5e1", width: 0.5 } },
+        };
+        const points = {
+            type: "scattergeo", mode: "markers",
+            lat: countries.map((c) => c.lat), lon: countries.map((c) => c.lon),
+            text: countries.map((c) => `${c.name}: ${c.requests}`),
+            hoverinfo: "text",
+            marker: { size: 7, color: "#dc2626", line: { color: "#ffffff", width: 1 } },
+        };
+        Plotly.react(el, [choropleth, points], layoutBase({
+            geo: {
+                showframe: false, showcoastlines: true,
+                coastlinecolor: isDark() ? "#475569" : "#cbd5e1",
+                landcolor: isDark() ? "#1e293b" : "#f8fafc",
+                bgcolor: paper(), projection: { type: "natural earth" },
+            },
+            margin: { l: 0, r: 0, t: 0, b: 0 }, showlegend: false,
+        }), { displayModeBar: false, responsive: true });
+    }
+
+    function renderSeries(s) {
+        const mk = (y, name, color, dash) => ({
+            type: "scatter", mode: "lines+markers", name,
+            x: s.labels, y, line: { color, width: 2, dash: dash || "solid" },
+            marker: { size: 5 },
+        });
+        Plotly.react(document.getElementById("timeSeries"), [
+            mk(s.requests, "Requests", "#0284c7"),
+            mk(s.visitors, "Unique visitors", "#0f766e"),
+            mk(s.errors, "Server errors", "#dc2626", "dot"),
+        ], layoutBase({
+            xaxis: { title: "", tickangle: -35, automargin: true },
+            yaxis: { title: "Count", rangemode: "tozero" },
+            legend: { orientation: "h", y: 1.15 },
+        }), { displayModeBar: false, responsive: true });
+    }
+
+    function renderTables(d) {
+        document.getElementById("resourceRows").innerHTML = (d.top_resources || []).map((r) => `
+            <tr><td>${esc(r.resource)}</td>
+                <td class="text-end fw-semibold">${r.requests}</td>
+                <td class="text-end">${r.visitors}</td>
+                <td class="text-end">${r.avg_ms}</td>
+                <td class="text-end ${r.failures ? "text-danger" : "text-muted"}">${r.failures}</td></tr>`
+        ).join("") || '<tr><td colspan="5" class="text-muted">No requests in this window.</td></tr>';
+
+        document.getElementById("recentRows").innerHTML = (d.recent || []).map((r) => {
+            const cls = r.status >= 500 ? "text-danger" : (r.status >= 400 ? "text-warning" : "text-success");
+            const bot = r.is_bot ? ' <span class="badge bg-secondary-subtle text-secondary-emphasis border">bot</span>' : "";
+            return `<tr><td class="text-nowrap">${esc((r.ts || "").replace("T", " ").replace("+00:00", ""))}</td>
+                <td>${esc(r.country_name)}${bot}</td>
+                <td class="text-truncate" style="max-width: 190px;" title="${esc(r.path)}">${esc(r.resource)}</td>
+                <td class="text-end ${cls}">${r.status}</td></tr>`;
+        }).join("") || '<tr><td colspan="4" class="text-muted">No requests recorded yet.</td></tr>';
+    }
+
+    function renderMemory(m) {
+        const headline = document.getElementById("memoryHeadline");
+        const note = document.getElementById("memoryNote");
+        const rows = document.getElementById("memoryRows");
+        if (!m || !m.available) {
+            headline.textContent = "unavailable";
+            note.textContent = (m && m.reason) || "Memory statistics are not available on this host.";
+            rows.innerHTML = "";
+            return;
+        }
+        headline.innerHTML = `<strong>${m.total_mb} MB</strong> across ${m.process_count} process(es)`
+            + (m.percent_of_host !== null ? ` · ${m.percent_of_host}% of ${m.host_total_mb} MB host RAM` : "");
+        note.textContent = m.measure === "pss"
+            ? "Measured as PSS (proportional set size): shared pages are divided between the processes mapping them, so the tree total is not inflated by forked workers sharing the parent's memory."
+            : "Measured as RSS, because PSS was not readable for at least one process. RSS double-counts pages shared between parent and worker, so the total is an upper bound.";
+        rows.innerHTML = m.processes.map((p) => `
+            <tr>
+                <td class="font-monospace">${p.pid}</td>
+                <td>${esc(p.name)}${p.is_root ? ' <span class="badge bg-primary-subtle text-primary-emphasis border">server</span>' : ""}</td>
+                <td class="text-end fw-semibold">${p.memory_mb} MB</td>
+                <td class="text-end text-muted">${p.rss_mb} MB</td>
+                <td class="text-truncate text-muted" style="max-width: 420px;" title="${esc(p.cmdline)}">${esc(p.cmdline)}</td>
+            </tr>`).join("");
+    }
+
+    let timer = null;
+
+    async function refresh() {
+        const hours = document.getElementById("windowSelect").value;
+        const bucket = document.getElementById("bucketSelect").value;
+        const periods = { minute: 120, hour: 48, day: 60, week: 52, month: 24 }[bucket] || 48;
+        try {
+            const resp = await fetch(`/admin/analytics/data?hours=${hours}&bucket=${bucket}&periods=${periods}`);
+            if (!resp.ok) { document.getElementById("lastUpdated").textContent = "Feed unavailable (are you still signed in?)"; return; }
+            const d = await resp.json();
+            const s = d.summary || {};
+            document.getElementById("stat-requests").textContent = (s.requests ?? 0).toLocaleString();
+            document.getElementById("stat-visitors").textContent = (s.visitors ?? 0).toLocaleString();
+            document.getElementById("stat-errors").textContent = (s.errors ?? 0).toLocaleString();
+            document.getElementById("stat-avg_ms").textContent = `${s.avg_ms ?? 0} ms`;
+            renderMap(d.countries || []);
+            const un = d.unmapped_countries || [];
+            document.getElementById("unmappedNote").textContent = un.length
+                ? `${un.length} country code(s) counted but not plotted (no centroid on file): ${un.map((u) => u.code).join(", ")}.`
+                : "";
+            renderSeries(d.series || { labels: [], requests: [], visitors: [], errors: [] });
+            renderTables(d);
+            renderMemory(d.memory);
+            document.getElementById("lastUpdated").textContent =
+                `Updated ${new Date().toLocaleTimeString()} · window ${s.window_hours}h · ${s.bots ?? 0} bot request(s) in window`;
+        } catch (err) {
+            document.getElementById("lastUpdated").textContent = "Could not refresh the feed.";
+        }
+    }
+
+    function schedule() {
+        if (timer) clearInterval(timer);
+        if (document.getElementById("liveToggle").checked) timer = setInterval(refresh, 10000);
+    }
+
+    ["windowSelect", "bucketSelect"].forEach((id) =>
+        document.getElementById(id).addEventListener("change", refresh));
+    document.getElementById("liveToggle").addEventListener("change", schedule);
+    window.addEventListener("themechange", refresh);
+
+    refresh();
+    schedule();
+})();
+</script>
+{% endblock %}

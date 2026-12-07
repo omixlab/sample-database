@@ -16,6 +16,7 @@ from sample.nlp import (
 from sample.preprocessing import standardize_and_filter_activities
 from sample.llm import (
     recover_peptide_llm, verify_activities_llm, triage_candidates_llm, normalize_organisms_llm,
+    verify_cell_line_species_llm,
 )
 from sample.sequence import sequence_to_1_letter, sequence_to_3_letter, sequence_to_helm
 
@@ -525,6 +526,29 @@ _SPECIES_WORD_TO_NAME = {
     "murine": "mouse", "mice": "mouse", "simian": "monkey", "canine": "dog",
     "porcine": "pig", "bovine": "cow", "feline": "cat",
 }
+
+# A species adjective immediately naming a serum/albumin product is the serum donor, not the
+# cell line's origin -- observed in real output: "cytotoxicity against human leukemic T-cells
+# cultured in medium supplemented with fetal bovine serum" has no other species word in the
+# sentence once the cell line is named by a code rather than by "human", so .search() landed on
+# "bovine" and stamped SAMPLE0000000030's T-cell cytotoxicity Bos taurus.
+_SPECIES_SERUM_PRODUCT = re.compile(r'\s*(?:serum|albumin)\b', re.IGNORECASE)
+
+
+def _cell_line_species_word(context_sentence: str) -> Optional[str]:
+    """
+    The first species adjective in ``context_sentence`` that names a cell line's origin,
+    skipping one that instead names a serum/albumin product (see ``_SPECIES_SERUM_PRODUCT``).
+
+    :param context_sentence: The sentence a ``target_cell_line`` mention was found in.
+    :returns: A species word :func:`resolve_scientific_name` can look up, or ``None`` if every
+        match in the sentence is a serum donor rather than the cell line's own species.
+    """
+    for m in _CELL_LINE_SPECIES.finditer(context_sentence):
+        if _SPECIES_SERUM_PRODUCT.match(context_sentence, m.end()):
+            continue
+        return _SPECIES_WORD_TO_NAME.get(m.group(0).lower(), m.group(0))
+    return None
 
 
 def _is_vendor_mention(sent: str, s: int, e: int) -> bool:
@@ -1180,15 +1204,46 @@ def extract_peptides_from_text(text: str, doc_id: str = "") -> list[dict]:
     # species: Cellosaurus is human-dominated, but guessing is how P815 -- a mouse mastocytoma
     # line -- gets stamped Homo sapiens. An unknown species is left empty; the cell-line field
     # still carries the target, which is the part the paper actually stated.
+    #
+    # _cell_line_species_word is the deterministic baseline; verify_cell_line_species_llm reads
+    # the same sentence and can override its guess in either direction, including down to "no
+    # species stated" -- see that function's docstring for the measured failure (SAMPLE0000000030)
+    # that motivated asking a reader rather than only pattern-matching. Collected across every
+    # peptide in this document into ONE batched call, not one per activity or per peptide.
+    cell_line_cases = []
+    for pep_data in extracted_peptides.values():
+        for act in pep_data["biological_activities"]:
+            if act.get("target_cell_line") and not act.get("target_organism"):
+                sentence = act.get("context_sentence") or ""
+                cell_line_cases.append({
+                    "act": act,
+                    "context_sentence": sentence,
+                    "nlp_guess": _cell_line_species_word(sentence) or "",
+                })
+
+    if cell_line_cases:
+        try:
+            llm_species = verify_cell_line_species_llm(
+                [{"id": i, "context_sentence": c["context_sentence"], "nlp_guess": c["nlp_guess"]}
+                 for i, c in enumerate(cell_line_cases)],
+                doc_id=doc_id,
+            )
+        except Exception as e:
+            logger.warning(f"[{doc_id}] LLM cell-line species verification skipped: {e}")
+            llm_species = {}
+        for i, c in enumerate(cell_line_cases):
+            # A case absent from llm_species (model unavailable, or this id simply was not in
+            # its response) falls back to the regex guess unchanged -- this is a second opinion
+            # layered on the deterministic path, not a replacement for it. A case the model DID
+            # answer is trusted even when its species is "" (explicitly no species stated),
+            # which is why this checks membership rather than truthiness.
+            species_word = llm_species[i] if i in llm_species else c["nlp_guess"]
+            if species_word:
+                c["act"]["target_organism"] = resolve_scientific_name(species_word)
+
     for pep_data in extracted_peptides.values():
         kept_acts = []
         for act in pep_data["biological_activities"]:
-            if act.get("target_cell_line") and not act.get("target_organism"):
-                m = _CELL_LINE_SPECIES.search(act.get("context_sentence") or "")
-                if m:
-                    act["target_organism"] = resolve_scientific_name(
-                        _SPECIES_WORD_TO_NAME.get(m.group(0).lower(), m.group(0))
-                    )
             # Discard an activity that claimed an organism which no longer validates. An activity
             # that never had one (its target is a cell line, or the assay type alone carried it)
             # is unaffected -- the known-type-or-target gate above already covers that case.

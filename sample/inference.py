@@ -446,6 +446,42 @@ def build_feature_frame(sequences: Sequence[str], columns: Sequence[str]) -> pd.
     return frame[wanted]
 
 
+def _in_domain_details(
+    features: pd.DataFrame, entry: Dict[str, Any]
+) -> Tuple[List[Optional[bool]], List[Optional[float]], Optional[float]]:
+    """
+    Evaluates each query sequence against the model's applicability domain using the exact same
+    standardized k-NN distance method (:func:`sample.ml_models.in_domain`) as the AMP classifier.
+
+    :returns: ``(in_domain_flags, mean_knn_distances, threshold)``.
+    """
+    n = len(features)
+    scaler = entry.get("scaler")
+    ad = entry.get("applicability_domain")
+    if scaler is None or not ad:
+        return [None] * n, [None] * n, None
+    try:
+        from sample.ml_models import in_domain
+
+        X_scaled = scaler.transform(features)
+        flags = [bool(f) for f in in_domain(X_scaled, ad)]
+        threshold = ad.get("threshold")
+        threshold_f = float(threshold) if threshold is not None and math.isfinite(float(threshold)) else None
+
+        index = ad.get("index")
+        k = int(ad.get("k") or 0)
+        distances_out: List[Optional[float]] = [None] * n
+        if index is not None and k >= 1:
+            dists, _ = index.kneighbors(X_scaled, n_neighbors=k)
+            mean_d = dists.mean(axis=1)
+            distances_out = [float(d) if math.isfinite(float(d)) else None for d in mean_d]
+        return flags, distances_out, threshold_f
+    except Exception as e:
+        logger.warning(f"Applicability-domain check failed, reporting unknown rather than "
+                       f"failing the prediction: {e}")
+        return [None] * n, [None] * n, None
+
+
 def _in_domain_flags(features: pd.DataFrame, entry: Dict[str, Any]) -> List[Optional[bool]]:
     """
     Checks each row against a model's applicability domain, when it has one.
@@ -459,24 +495,71 @@ def _in_domain_flags(features: pd.DataFrame, entry: Dict[str, Any]) -> List[Opti
         ``None`` for every row when the model predates the applicability domain (a legacy model,
         or an older release) -- "not computed", never silently reported as "out of domain".
     """
-    scaler = entry.get("scaler")
-    ad = entry.get("applicability_domain")
-    if scaler is None or not ad:
-        return [None] * len(features)
+    flags, _, _ = _in_domain_details(features, entry)
+    return flags
+
+
+def _model_cache_fingerprint(model_id: str, model_dir: Optional[str]) -> Dict[str, Any]:
+    """
+    Computes a lightweight on-disk fingerprint for a registered model without deserializing its
+    pickle, so Redis prediction cache keys automatically distinguish different model directories
+    or updated model files.
+    """
+    import os
+    from sample.knn_predictor import KNN_INDEX_PATH, KNN_META_PATH
+    from sample.model_registry import (
+        KNN_VALIDATION_FILENAME,
+        LEGACY_MODEL_ID,
+        _legacy_model_path,
+        default_model_dir,
+    )
+
+    root = os.path.abspath(model_dir or default_model_dir())
+    if model_id.startswith("knn/"):
+        fp: Dict[str, Any] = {"root": root, "engine": "esm2_knn"}
+        for tag, path in (
+            ("val", os.path.join(os.path.dirname(root), KNN_VALIDATION_FILENAME)),
+            ("idx", os.path.abspath(KNN_INDEX_PATH)),
+            ("meta", os.path.abspath(KNN_META_PATH)),
+        ):
+            try:
+                st = os.stat(path)
+                fp[f"{tag}_size"] = st.st_size
+                fp[f"{tag}_mtime_ns"] = st.st_mtime_ns
+            except OSError:
+                fp[f"{tag}_size"] = None
+                fp[f"{tag}_mtime_ns"] = None
+        return fp
+
+    if model_id == LEGACY_MODEL_ID:
+        pkl_path = os.path.abspath(_legacy_model_path())
+    else:
+        pkl_path = os.path.abspath(os.path.join(root, f"{model_id}.pkl"))
+
+    fp = {"root": root, "pkl_path": pkl_path}
     try:
-        from sample.ml_models import in_domain
-        flags = in_domain(scaler.transform(features), ad)
-        return [bool(f) for f in flags]
-    except Exception as e:
-        logger.warning(f"Applicability-domain check failed, reporting unknown rather than "
-                       f"failing the prediction: {e}")
-        return [None] * len(features)
+        st = os.stat(pkl_path)
+        fp["size"] = st.st_size
+        fp["mtime_ns"] = st.st_mtime_ns
+    except OSError:
+        fp["size"] = None
+        fp["mtime_ns"] = None
+
+    report_path = os.path.join(os.path.dirname(root), "ml_report.json")
+    try:
+        rst = os.stat(report_path)
+        fp["report_size"] = rst.st_size
+        fp["report_mtime_ns"] = rst.st_mtime_ns
+    except OSError:
+        pass
+    return fp
 
 
 def predict(sequences: Sequence[str], model_id: str,
             model_dir: Optional[str] = None) -> List[Dict[str, Any]]:
     """
-    Scores sequences with one registered model.
+    Scores sequences with one registered model, caching per-(model, sequence) predictions in
+    Redis by SHA-256 checksum until application restart.
 
     :param sequences: One-letter sequences.
     :param model_id: Registry id, from :func:`sample.model_registry.list_models`.
@@ -488,40 +571,160 @@ def predict(sequences: Sequence[str], model_id: str,
         since the model may still generalize and the alternative is refusing a real question.
     :raises FileNotFoundError: When the model id is unknown.
     """
-    from sample.model_registry import load_model
+    from sample.cache import cache_get, cache_set, sha256_json
+    from sample.model_registry import get_model_entry, load_model
 
-    estimator, columns, entry = load_model(model_id, model_dir)
-    features = build_feature_frame(sequences, columns)
-    in_domain_flags = _in_domain_flags(features, entry)
+    is_knn = model_id.startswith("knn/")
+    seq_list = list(sequences)
+    if not seq_list:
+        if is_knn:
+            if get_model_entry(model_id, model_dir) is None:
+                raise FileNotFoundError(f"No model registered under id {model_id!r}")
+        else:
+            load_model(model_id, model_dir)
+        return []
 
-    is_regression = str(entry.get("learning_task", "")).lower() == "regression"
-    results: List[Dict[str, Any]] = []
+    model_fp = _model_cache_fingerprint(model_id, model_dir)
 
-    if is_regression or not hasattr(estimator, "predict_proba"):
-        values = np.asarray(estimator.predict(features)).ravel()
-        for i, value in enumerate(values):
-            results.append({"position": i, "sequence": sequences[i],
-                            "value": float(value), "probability": None,
-                            "predicted_label": None, "in_domain": in_domain_flags[i]})
-        return results
+    checksums: List[str] = []
+    cached_by_pos: Dict[int, Dict[str, Any]] = {}
+    uncached_unique_by_cs: Dict[str, str] = {}
 
-    # The model's own F1-calibrated decision cutoff (sample.ml_models._best_f1_threshold,
-    # computed at training time from an internal split of the training data only -- never this
-    # model's holdout). Falls back to the conventional 0.5 for a model trained before calibration
-    # existed. Reported alongside the probability rather than replacing it, because the
-    # probability is the model's actual output and the label is only one reading of it.
-    threshold = entry.get("metrics", {}).get("threshold")
-    if threshold is None:
-        threshold = 0.5
-
-    probabilities = np.asarray(estimator.predict_proba(features))[:, 1]
-    for i, probability in enumerate(probabilities):
-        results.append({
-            "position": i,
-            "sequence": sequences[i],
-            "probability": float(probability),
-            "predicted_label": "active" if probability >= threshold else "inactive",
-            "value": None,
-            "in_domain": in_domain_flags[i],
+    for i, raw_seq in enumerate(seq_list):
+        norm_seq = sequence_to_1_letter(str(raw_seq)).upper()
+        cs = sha256_json({
+            "v": 1,
+            "model_id": model_id,
+            "model_fp": model_fp,
+            "seq": norm_seq,
         })
+        checksums.append(cs)
+        hit = cache_get("ml_prediction", cs)
+        if isinstance(hit, dict):
+            cached_by_pos[i] = hit
+        elif cs not in uncached_unique_by_cs:
+            uncached_unique_by_cs[cs] = norm_seq
+
+    computed_by_cs: Dict[str, Dict[str, Any]] = {}
+    if uncached_unique_by_cs:
+        uncached_cs_order = list(uncached_unique_by_cs.keys())
+        uncached_seqs = [uncached_unique_by_cs[cs] for cs in uncached_cs_order]
+
+        if is_knn:
+            from sample.knn_predictor import predict_endpoint_batch
+
+            entry = get_model_entry(model_id, model_dir)
+            if entry is None or entry.get("engine") != "esm2_knn":
+                raise FileNotFoundError(f"No model registered under id {model_id!r}")
+
+            knn_preds = predict_endpoint_batch(
+                uncached_seqs,
+                kind=entry["knn_kind"],
+                endpoint=entry["knn_endpoint"],
+            )
+            if knn_preds and knn_preds[0].get("trust_tier") == "unavailable":
+                raise RuntimeError(
+                    knn_preds[0].get("abstained_reason") or "ESM-2 kNN predictor unavailable."
+                )
+
+            is_regression = str(entry.get("learning_task", "")).lower() == "regression"
+            for cs, pred in zip(uncached_cs_order, knn_preds):
+                if is_regression:
+                    val = pred.get("value")
+                    uM = pred.get("predicted_uM")
+                    payload: Dict[str, Any] = {
+                        "value": val,
+                        "raw_value": uM,
+                        "unit": "uM" if uM is not None else None,
+                        "potency": val,
+                        "potency_note": "knn_conformal_molar" if val is not None else None,
+                        "probability": None,
+                        "predicted_label": None,
+                        "in_domain": pred.get("in_domain"),
+                        "details": pred.get("details"),
+                    }
+                else:
+                    payload = {
+                        "probability": pred.get("probability"),
+                        "predicted_label": pred.get("predicted_label"),
+                        "value": None,
+                        "in_domain": pred.get("in_domain"),
+                        "details": pred.get("details"),
+                    }
+                computed_by_cs[cs] = payload
+                cache_set("ml_prediction", cs, payload)
+        else:
+            estimator, columns, entry = load_model(model_id, model_dir)
+            features = build_feature_frame(uncached_seqs, columns)
+            in_domain_flags, ad_distances, ad_threshold = _in_domain_details(features, entry)
+
+            is_regression = str(entry.get("learning_task", "")).lower() == "regression"
+            if is_regression or not hasattr(estimator, "predict_proba"):
+                from sample.organism_regression import compute_raw_and_potency
+
+                unit = str(entry.get("unit") or (entry.get("metrics") or {}).get("unit") or "")
+                values = np.asarray(estimator.predict(features)).ravel()
+                for idx, (cs, seq_clean, value) in enumerate(zip(uncached_cs_order, uncached_seqs, values)):
+                    val_f = float(value)
+                    conv = compute_raw_and_potency(val_f, unit, sequence=seq_clean) if unit else {}
+                    payload = {
+                        "value": val_f,
+                        "raw_value": conv.get("raw_value"),
+                        "unit": unit or None,
+                        "potency": conv.get("potency"),
+                        "potency_note": conv.get("potency_note"),
+                        "probability": None,
+                        "predicted_label": None,
+                        "in_domain": in_domain_flags[idx],
+                        "ad_distance": ad_distances[idx],
+                        "ad_threshold": ad_threshold,
+                    }
+                    computed_by_cs[cs] = payload
+                    cache_set("ml_prediction", cs, payload)
+            else:
+                # The model's own F1-calibrated decision cutoff (sample.ml_models._best_f1_threshold,
+                # computed at training time from an internal split of the training data only -- never this
+                # model's holdout). Falls back to the conventional 0.5 for a model trained before calibration
+                # existed. Reported alongside the probability rather than replacing it, because the
+                # probability is the model's actual output and the label is only one reading of it.
+                threshold = entry.get("metrics", {}).get("threshold")
+                if threshold is None:
+                    threshold = 0.5
+
+                probabilities = np.asarray(estimator.predict_proba(features))[:, 1]
+                for idx, (cs, probability) in enumerate(zip(uncached_cs_order, probabilities)):
+                    prob_f = float(probability)
+                    payload = {
+                        "probability": prob_f,
+                        "predicted_label": "active" if prob_f >= threshold else "inactive",
+                        "value": None,
+                        "in_domain": in_domain_flags[idx],
+                        "ad_distance": ad_distances[idx],
+                        "ad_threshold": ad_threshold,
+                    }
+                    computed_by_cs[cs] = payload
+                    cache_set("ml_prediction", cs, payload)
+
+    results: List[Dict[str, Any]] = []
+    for i, raw_seq in enumerate(seq_list):
+        payload = cached_by_pos.get(i) or computed_by_cs[checksums[i]]
+        row: Dict[str, Any] = {
+            "position": i,
+            "sequence": raw_seq,
+            "probability": payload.get("probability"),
+            "predicted_label": payload.get("predicted_label"),
+            "value": payload.get("value"),
+            "in_domain": payload.get("in_domain"),
+        }
+        if payload.get("raw_value") is not None:
+            row["raw_value"] = payload.get("raw_value")
+            row["unit"] = payload.get("unit")
+            row["potency"] = payload.get("potency")
+            row["potency_note"] = payload.get("potency_note")
+        if payload.get("ad_distance") is not None:
+            row["ad_distance"] = payload.get("ad_distance")
+            row["ad_threshold"] = payload.get("ad_threshold")
+        if payload.get("details") is not None:
+            row["details"] = payload.get("details")
+        results.append(row)
     return results

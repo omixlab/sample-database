@@ -223,3 +223,94 @@ class TestLinkSpecTable:
 
     def test_home_pages_cover_the_source_databases(self) -> None:
         assert {"camp", "adp", "dramp", "dbamp", "dbaasp"} <= set(E.HOME_PAGES)
+
+
+class TestResolveCitation:
+    def test_patent_in_journal(self) -> None:
+        row = {
+            "journal": "PATENT US 9060513 B2",
+            "title": "Antibiotic peptides",
+            "url": None,
+            "doi": None,
+            "pmid": None,
+        }
+        resolved = E.resolve_citation(row)
+        assert resolved["kind"] == "patent"
+        assert resolved["patent_id"] == "US9060513B2"
+        assert resolved["patent_url"] == "https://patents.google.com/patent/US9060513B2/en"
+        assert resolved["url"] == resolved["patent_url"]
+        assert resolved["label"] == "Patent US9060513B2"
+
+    def test_doi_in_volume(self) -> None:
+        row = {
+            "journal": "bioRxiv",
+            "volume": "doi: https://doi.org/10.1101/2024.05.24.595811",
+            "title": "Mining the UniProtKB/Swiss-Prot database",
+            "url": None,
+            "doi": None,
+        }
+        resolved = E.resolve_citation(row)
+        assert resolved["kind"] == "doi"
+        assert resolved["doi_url"] == "https://doi.org/10.1101/2024.05.24.595811"
+        assert resolved["url"] == resolved["doi_url"]
+
+    def test_pmid_resolution(self) -> None:
+        row = {
+            "pmid": "19028675.0",
+            "journal": "MCP",
+            "title": "Antioxidant peptidomics",
+            "url": None,
+            "doi": None,
+        }
+        resolved = E.resolve_citation(row)
+        assert resolved["kind"] == "pmid"
+        assert resolved["pmid"] == "19028675"
+        assert resolved["pmid_url"] == "https://pubmed.ncbi.nlm.nih.gov/19028675/"
+
+    def test_paper_scholar_fallback(self) -> None:
+        row = {
+            "title": "Synthesis of novel cyclopeptides yunnanins",
+            "journal": "Tetrahedron",
+            "volume": "59",
+            "url": None,
+            "doi": None,
+            "pmid": None,
+        }
+        resolved = E.resolve_citation(row)
+        assert resolved["kind"] == "scholar"
+        assert "scholar.google.com" in resolved["url"]
+        assert "Synthesis" in resolved["url"]
+
+    def test_direct_pdf_url(self) -> None:
+        row = {
+            "volume": "https://www.example.com/paper.pdf",
+            "title": "Bacitracin Susceptibility",
+            "url": None,
+        }
+        resolved = E.resolve_citation(row)
+        assert resolved["kind"] == "url"
+        assert resolved["url"] == "https://www.example.com/paper.pdf"
+
+    def test_both_doi_and_pmid_populated(self) -> None:
+        row = {
+            "doi": "10.1021/np049900+",
+            "pmid": "15270577",
+            "url": "https://doi.org/10.1021/np049900+",
+        }
+        resolved = E.resolve_citation(row)
+        assert resolved["doi_url"] == "https://doi.org/10.1021/np049900+"
+        assert resolved["pmid_url"] == "https://pubmed.ncbi.nlm.nih.gov/15270577/"
+        assert resolved["url"] == "https://doi.org/10.1021/np049900+"
+
+
+class TestResolveSampleExtractionUrl:
+    def test_patent_in_patent_cell(self) -> None:
+        p = {"PATENT": "google_patents:US8394762B2.json"}
+        url = E.resolve_sample_extraction_url(p)
+        assert url == "https://patents.google.com/patent/US8394762B2/en"
+
+    def test_doi_in_reference_fallback(self) -> None:
+        p = {"Reference": "Some title, DOI: 10.1016/j.bbrc.2007.01.188"}
+        url = E.resolve_sample_extraction_url(p)
+        assert url == "https://doi.org/10.1016/j.bbrc.2007.01.188"
+

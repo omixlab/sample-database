@@ -269,3 +269,111 @@ class TestBiologicalActivitiesFiltering:
                 assert target_text != ""
                 assert target_text.lower() not in ("none", "nan", "n/a", "-")
 
+
+class TestBiologicalActivitiesLinks:
+    """Verifies that all links in the Biological Activities table are working and properly typed."""
+
+    def test_no_broken_or_none_links(self) -> None:
+        from fastapi.testclient import TestClient
+        from sample.api.app import app
+        from bs4 import BeautifulSoup
+
+        client = TestClient(app)
+        for eid in ("SAMPLE0000000006", "SAMPLE0000003307", "SAMPLE0000054181", "SAMPLE0000000001"):
+            resp = client.get(f"/search/peptide/{eid}")
+            assert resp.status_code == 200
+            soup = BeautifulSoup(resp.text, "html.parser")
+            for a in soup.find_all("a"):
+                href = a.get("href")
+                assert href != "None", f"Found href='None' on {a} in peptide {eid}"
+                if href and not href.startswith("/"):
+                    assert "None" not in href, f"Found 'None' inside href={href} on {a} in peptide {eid}"
+
+    def test_patent_activity_link_on_sample0000000006(self) -> None:
+        from fastapi.testclient import TestClient
+        from sample.api.app import app
+        from bs4 import BeautifulSoup
+
+        client = TestClient(app)
+        resp = client.get("/search/peptide/SAMPLE0000000006")
+        assert resp.status_code == 200
+        soup = BeautifulSoup(resp.text, "html.parser")
+
+        # Find patent link in biological activities table
+        table = None
+        for t in soup.find_all("table"):
+            if "Source" in [th.get_text(strip=True) for th in t.find_all("th")]:
+                table = t
+                break
+        assert table is not None
+        patent_links = [
+            a for a in table.find_all("a")
+            if "patents.google.com" in (a.get("href") or "")
+        ]
+        assert len(patent_links) > 0, "No Google Patents links found in activities table"
+        for a in patent_links:
+            assert a.get("href") == "https://patents.google.com/patent/US9060513B2/en"
+            assert "Patent" in a.get_text()
+
+    def test_dbaasp_provenance_link_on_sample0000000006(self) -> None:
+        from fastapi.testclient import TestClient
+        from sample.api.app import app
+        from bs4 import BeautifulSoup
+
+        client = TestClient(app)
+        resp = client.get("/search/peptide/SAMPLE0000000006")
+        assert resp.status_code == 200
+        soup = BeautifulSoup(resp.text, "html.parser")
+
+        dbaasp_links = [
+            a for a in soup.find_all("a")
+            if "dbaasp.org" in (a.get("href") or "")
+        ]
+        assert len(dbaasp_links) > 0, "No DBAASP links found"
+        for a in dbaasp_links:
+            assert "DBAASPR_2090" in a.get("href")
+
+    def test_sample_extraction_links(self) -> None:
+        from fastapi.testclient import TestClient
+        from sample.api.app import app
+        from bs4 import BeautifulSoup
+
+        client = TestClient(app)
+        # Single document peptide links directly to DOI, never displaying "SAMPLE extraction"
+        resp1 = client.get("/search/peptide/SAMPLE0000054181")
+        assert resp1.status_code == 200
+        assert "SAMPLE extraction" not in resp1.text
+        soup1 = BeautifulSoup(resp1.text, "html.parser")
+        table1 = None
+        for t in soup1.find_all("table"):
+            if "Source" in [th.get_text(strip=True) for th in t.find_all("th")]:
+                table1 = t
+                break
+        assert table1 is not None
+        doi_links1 = [
+            a for a in table1.find_all("a")
+            if "10.1016/j.bbrc.2007.01.188" in (a.get("href") or "")
+        ]
+        assert len(doi_links1) > 0
+        assert doi_links1[0].get("href") == "https://doi.org/10.1016/j.bbrc.2007.01.188"
+
+        # Multi-document peptide links each activity to its specific extracted DOI
+        resp2 = client.get("/search/peptide/SAMPLE0000000001")
+        assert resp2.status_code == 200
+        assert "SAMPLE extraction" not in resp2.text
+        soup2 = BeautifulSoup(resp2.text, "html.parser")
+        table2 = None
+        for t in soup2.find_all("table"):
+            if "Source" in [th.get_text(strip=True) for th in t.find_all("th")]:
+                table2 = t
+                break
+        assert table2 is not None
+        activity_doi_links = [
+            a.get("href") for a in table2.find_all("a")
+            if "doi.org" in (a.get("href") or "")
+        ]
+        # Extracted DOIs are present on the activity rows
+        assert "https://doi.org/10.1016/j.bbamem.2009.05.001" in activity_doi_links
+        assert "https://doi.org/10.1021/bi802025a" in activity_doi_links
+
+

@@ -54,7 +54,23 @@ dependencies:
 
       # Background prediction jobs
       - celery               # sample/tasks.py -- the prediction worker
-      - redis                # Celery broker/result-backend client
+      # Pinned below 8: redis-py 8.0 made RESP3 the default WIRE protocol -- a change its own
+      # release notes call out as breaking. A server that cannot answer the RESP3 `HELLO`
+      # handshake (any Redis predating 6.0, and likely other Redis-protocol-compatible services)
+      # makes the client log "Falling back to RESP2" and keep going -- but kombu's redis transport
+      # then hits a real crash on the very next visibility-timeout restore at worker startup
+      # (`task_acks_late=True`, set in sample/tasks.py, is what makes this path run):
+      # `redis.exceptions.ResponseError: value is not an integer or out of range` out of
+      # `kombu/transport/redis.py`'s `restore_visible()` -> `zrange()` -- reproduced directly
+      # against a Redis server that lacks HELLO support. redis-py's own fix is `protocol=2` on the
+      # client, but kombu 5.6.2's redis transport has no supported way to pass that through
+      # (confirmed: a `?protocol=2` query string on the broker URL raises `TypeError` from
+      # kombu's own URL parser, and `broker_transport_options` has no matching key), so the only
+      # fix available at this layer is staying on the pre-8.0 default (RESP2, no HELLO attempted
+      # at all, nothing to fall back from). See environments/sample.yml's identical pin -- this
+      # package appears in both because sample-web.yml is step 39/the local `make run-webserver`
+      # path and sample.yml is the Docker image's, and both run the same worker code.
+      - redis<8              # Celery broker/result-backend client
 
       # sample/db.py's get_peptide() imports sample.nlp for extract_atcc_id -- a one-line regex
       # helper with no real dependency of its own, but nlp.py itself does `import ahocorasick` at
@@ -120,3 +136,25 @@ dependencies:
       - chromadb
 
       - tqdm
+
+      # sample-cleaver v3.0 -- the SVR-RBF proteolytic half-life, ExPASy PeptideCutter / MEROPS
+      # cleavage and OECD applicability-domain engine behind the /admet page and
+      # POST /api/v1/admet (sample/cleaver_admet.py, sample/api/pages.py, sample/api/v1.py).
+      # Pinned to the commit the published half-life figures were produced with (R2 = 0.9307 on
+      # the external hold-out), because this is an unversioned git dependency: an unpinned
+      # `git+...` silently tracks the default branch, so a rebuild months from now would serve
+      # different numbers than the manuscript reports while still calling itself v3.0.0.
+      #
+      # sample/cleaver_admet.py degrades to a sequence-only profile when this import fails, so a
+      # missing declaration does NOT crash the app -- the ADMET page just quietly stops reporting
+      # half-lives. That silence is why this went undeclared while being installed by hand in
+      # both environments.
+      #
+      # shap is a declared cleaver dependency and `import cleaver` reaches it eagerly, via
+      # cleaver.evaluation.explain. shap 0.50+ requires numpy>=2 and will therefore drag this
+      # environment off the numpy<2 pin above -- which is exactly what happened to the
+      # hand-installed copy (shap 0.51.0 / numpy 2.4.6 against a file that says numpy<2). Capped
+      # here so the resolver cannot make that trade silently; 0.49.1 is the newest that still
+      # builds against numpy 1.x.
+      - shap<0.50
+      - git+https://github.com/omixlab/sample-cleaver.git@06434020f07cf5256f4339481a962525014b83a8

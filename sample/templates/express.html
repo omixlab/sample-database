@@ -1,0 +1,692 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card p-4 mb-4">
+    <h1 class="display-6 fw-bold mb-2"><span class="text-gradient">Expression Wizard</span></h1>
+    <p class="text-muted mb-0">Turn a peptide into a ready-to-order synthetic gene: codon-optimized
+    for E.&nbsp;coli, S.&nbsp;cerevisiae, P.&nbsp;pastoris or human cells, wrapped in a His-tag
+    fusion with a SUMO or TEV cleavable linker (and an optional solubility carrier), with
+    restriction sites removed, a whole-construct mRNA fold checked over the 5'
+    region, its Codon Adaptation Index, a yield estimate, and GenBank export for SnapGene or
+    Benchling.</p>
+</div>
+
+<div class="card p-4 mb-4">
+    <h2 class="h5 fw-bold mb-3">Design a construct</h2>
+    <form id="express-form">
+        <div class="row g-3">
+            <div class="col-12">
+                <label for="sequence" class="form-label small text-muted text-uppercase fw-bold">Peptide</label>
+                <textarea class="form-control font-monospace" id="sequence" rows="2"
+                          placeholder="GIGKFLHSAKKFGKAFVGEIMNS" required>{{ prefill_sequence or '' }}</textarea>
+            </div>
+            <div class="col-md-4">
+                <label for="host" class="form-label small text-muted text-uppercase fw-bold">Expression host</label>
+                <select class="form-select" id="host">
+                    {% for h in hosts %}<option value="{{ h.id }}">{{ h.name }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="col-md-4">
+                <label for="linker" class="form-label small text-muted text-uppercase fw-bold">Cleavable linker</label>
+                <select class="form-select" id="linker">
+                    <option value="sumo" selected>SUMO (no carrier -- already a solubility partner)</option>
+                    <option value="tev">TEV (ENLYFQ, a short motif -- can take a carrier)</option>
+                </select>
+                <div class="form-text" id="linker-note">SUMO protease recognizes SUMO's folded domain, not a short site, and releases the peptide's exact native N-terminus.</div>
+            </div>
+            <div class="col-md-4">
+                <label for="carrier" class="form-label small text-muted text-uppercase fw-bold">Extra carrier (before the linker)</label>
+                <select class="form-select" id="carrier">
+                    {% for c in carriers %}<option value="{{ c.id }}"{% if c.id == 'none' %} selected{% endif %}>{{ c.id }}</option>{% endfor %}
+                </select>
+                <div class="form-text" id="carrier-note">Disabled with SUMO: it is already a strong solubility partner on its own. Switch to TEV to use a carrier.</div>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label small text-muted text-uppercase fw-bold">His-tag</label>
+                <div class="d-flex align-items-center gap-3 mt-1">
+                    <div class="form-check"><input class="form-check-input" type="checkbox" id="his_tag" checked><label class="form-check-label" for="his_tag">Add His6 (N-terminal)</label></div>
+                </div>
+                <div class="form-text" id="order-note">Order: His6 → carrier → SUMO → peptide</div>
+            </div>
+            <div class="col-md-4">
+                <label for="stop_codon" class="form-label small text-muted text-uppercase fw-bold">Stop codon</label>
+                <div class="d-flex align-items-center gap-2">
+                    <div class="form-check"><input class="form-check-input" type="checkbox" id="add_stop" checked><label class="form-check-label" for="add_stop">Add</label></div>
+                    <select class="form-select form-select-sm" id="stop_codon" style="width:auto;">
+                        {% for s in stop_codons %}<option value="{{ s.codon }}"{% if s.codon == 'TAA' %} selected{% endif %}>{{ s.codon }} ({{ s.name }})</option>{% endfor %}
+                    </select>
+                </div>
+                <div class="form-text" id="stop-note"></div>
+            </div>
+            <div class="col-12">
+                <label for="upstream_utr" class="form-label small text-muted text-uppercase fw-bold">Vector 5' UTR / RBS (optional)</label>
+                <textarea class="form-control font-monospace" id="upstream_utr" rows="1" placeholder="Paste the vector's real upstream sequence for a more accurate 5' structure fold"></textarea>
+                <div class="form-text">Without this, the 5' structure check folds the construct alone -- real, but blind to a hairpin the vector's own RBS/UTR forms with the start codon.</div>
+            </div>
+            <div class="col-12">
+                <label class="form-label small text-muted text-uppercase fw-bold">Avoid restriction sites</label>
+                <div class="d-flex flex-wrap gap-2" id="enzymes">
+                    {% for e in enzymes %}
+                    <div class="form-check"><input class="form-check-input enzyme" type="checkbox" value="{{ e.name }}" id="enz-{{ e.name }}"><label class="form-check-label small" for="enz-{{ e.name }}" title="{{ e.site }}">{{ e.name }}</label></div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+        <div class="d-flex align-items-center gap-3 mt-3">
+            <button type="submit" class="btn btn-gradient px-4" id="express-submit">Design construct</button>
+            <div class="spinner-border spinner-border-sm text-primary d-none" id="express-spinner" role="status"></div>
+        </div>
+        <div id="express-error" class="alert alert-danger small mt-3 d-none"></div>
+    </form>
+</div>
+
+<div id="express-results" class="d-none">
+    <div class="row g-4 mb-4">
+        <div class="col-md-3">
+            <div class="card p-4 h-100 text-center">
+                <div class="text-muted small text-uppercase fw-bold">Predicted yield</div>
+                <div class="display-6 fw-bold mt-2" id="r-yield"></div>
+                <div class="text-muted small mt-1" id="r-yield-note"></div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card p-4 h-100 text-center">
+                <div class="text-muted small text-uppercase fw-bold">Codon Adaptation Index</div>
+                <div class="display-6 fw-bold mt-2" id="r-cai"></div>
+                <div class="text-muted small mt-1">1.0 = every codon the host's favourite</div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card p-4 h-100 text-center">
+                <div class="text-muted small text-uppercase fw-bold">Learned yield (MPEPE)</div>
+                <div class="display-6 fw-bold mt-2" id="r-mpepe-yield">—</div>
+                <div class="text-muted small mt-1" id="r-mpepe-note"></div>
+                <button class="btn btn-sm btn-outline-secondary mt-1" id="r-mpepe-btn">Score with MPEPE</button>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card p-4 h-100 text-center">
+                <div class="text-muted small text-uppercase fw-bold">5' mRNA energy</div>
+                <div class="display-6 fw-bold mt-2" id="r-energy"></div>
+                <div class="text-muted small mt-1" id="r-energy-note"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card p-4 mb-4" id="r-rna-card">
+        <h2 class="h5 fw-bold mb-2">5' mRNA secondary structure</h2>
+        <p class="text-muted small mb-3" id="r-rna-desc"></p>
+        <div class="table-responsive"><svg id="r-rna-svg" width="100%" height="150" style="min-width:600px;"></svg></div>
+    </div>
+
+    <div class="alert alert-info small mb-4" id="r-sumo" role="alert"></div>
+    <p class="text-muted small mb-4 d-none" id="r-half-life"></p>
+
+    <div class="card p-4 mb-4">
+        <h2 class="h5 fw-bold mb-3">Construct</h2>
+        <div class="mb-3">
+            <div class="small text-muted text-uppercase fw-bold mb-1">Protein (<span id="r-plen"></span> aa)</div>
+            <div class="font-monospace small text-break p-2 bg-body-tertiary rounded" id="r-protein"></div>
+        </div>
+        <div class="mb-3">
+            <div class="d-flex justify-content-between">
+                <div class="small text-muted text-uppercase fw-bold mb-1">Coding DNA (<span id="r-dlen"></span> nt)</div>
+                <button class="btn btn-sm btn-outline-secondary py-0" id="r-copy">Copy DNA</button>
+            </div>
+            <div class="font-monospace small text-break p-2 bg-body-tertiary rounded" id="r-dna" style="max-height:160px; overflow-y:auto;"></div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead><tr><th>Component</th><th>Residues</th><th class="text-end">nt span</th></tr></thead>
+                <tbody id="r-components"></tbody>
+            </table>
+        </div>
+        <p class="small text-muted mb-0 mt-2" id="r-stop"></p>
+        <p class="small text-muted mb-0 mt-2 d-none" id="r-secretion"></p>
+        <div class="alert alert-warning small mt-3 mb-0 d-none" id="r-sumoylation"></div>
+        <hr class="my-3">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <span class="small text-muted text-uppercase fw-bold me-1">Export</span>
+            <button class="btn btn-sm btn-outline-secondary" id="r-gb-dna">GenBank (CDS)</button>
+            <button class="btn btn-sm btn-outline-secondary" id="r-gb-protein">GenBank (protein)</button>
+            <button class="btn btn-sm btn-outline-secondary" id="r-fa-dna">FASTA (CDS)</button>
+            <button class="btn btn-sm btn-outline-secondary" id="r-fa-protein">FASTA (protein)</button>
+            <span class="form-text ms-2 mb-0">GenBank opens in SnapGene, Benchling or ApE with every component already annotated; FASTA is the plain sequence.</span>
+        </div>
+    </div>
+
+    <div class="card p-4 mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+            <h2 class="h5 fw-bold mb-0">Construct map</h2>
+            <div class="d-flex flex-wrap gap-2">
+                <button class="btn btn-sm btn-outline-secondary" id="r-map-svg">SVG</button>
+                <button class="btn btn-sm btn-outline-secondary" id="r-map-png">PNG</button>
+                <button class="btn btn-sm btn-outline-secondary" id="r-map-pdf">PDF</button>
+            </div>
+        </div>
+        <p class="text-muted small mb-3">Each part drawn to scale by its nucleotide span, coloured by construct component.</p>
+        <div class="table-responsive"><svg id="r-map-svg-el" width="100%" height="150" style="min-width:640px;"></svg></div>
+    </div>
+
+    <div class="card p-4" id="r-restriction-card">
+        <h2 class="h5 fw-bold mb-3">Restriction-site removal</h2>
+        <div id="r-restriction"></div>
+    </div>
+</div>
+
+<script>
+(function () {
+    const form = document.getElementById("express-form");
+    if (!form) return;
+    const carrierNotes = { {% for c in carriers %}"{{ c.id }}": "{{ c.note }}"{{ ',' if not loop.last }}{% endfor %} };
+    const noteEl = document.getElementById("carrier-note");
+    const carrierSel = document.getElementById("carrier");
+    function updateNote() { noteEl.textContent = carrierNotes[carrierSel.value] || ""; }
+    carrierSel.addEventListener("change", updateNote); updateNote();
+
+    const stopNotes = { {% for s in stop_codons %}"{{ s.codon }}": "{{ s.name }}: {{ s.note }}"{{ ',' if not loop.last }}{% endfor %} };
+    const stopNoteEl = document.getElementById("stop-note");
+    const stopSel = document.getElementById("stop_codon");
+    function updateStop() { stopNoteEl.textContent = stopNotes[stopSel.value] || ""; }
+    stopSel.addEventListener("change", updateStop); updateStop();
+
+    const spinner = document.getElementById("express-spinner");
+    const submit = document.getElementById("express-submit");
+    const errorBox = document.getElementById("express-error");
+    const results = document.getElementById("express-results");
+
+    function drawRNA(seq, structure) {
+        const svg = document.getElementById("r-rna-svg");
+        svg.innerHTML = "";
+        if (!seq || !structure) { document.getElementById("r-rna-card").classList.add("d-none"); return; }
+        document.getElementById("r-rna-card").classList.remove("d-none");
+        const ns = "http://www.w3.org/2000/svg";
+        const n = seq.length, pad = 20, step = Math.max(8, Math.min(18, (760 - 2*pad) / n));
+        const baseY = 120, width = pad*2 + step*n;
+        svg.setAttribute("viewBox", `0 0 ${width} 150`);
+        // pair up matching brackets
+        const stack = [], pairs = [];
+        for (let i = 0; i < structure.length; i++) {
+            if (structure[i] === "(") stack.push(i);
+            else if (structure[i] === ")") { const j = stack.pop(); if (j !== undefined) pairs.push([j, i]); }
+        }
+        // arcs
+        for (const [i, j] of pairs) {
+            const x1 = pad + i*step + step/2, x2 = pad + j*step + step/2;
+            const r = (x2 - x1) / 2, cx = (x1 + x2) / 2;
+            const path = document.createElementNS(ns, "path");
+            path.setAttribute("d", `M ${x1} ${baseY} A ${r} ${r} 0 0 1 ${x2} ${baseY}`);
+            path.setAttribute("fill", "none");
+            path.setAttribute("stroke", "#6366f1");
+            path.setAttribute("stroke-width", "1.5");
+            path.setAttribute("opacity", "0.7");
+            svg.appendChild(path);
+        }
+        // bases
+        for (let i = 0; i < n; i++) {
+            const t = document.createElementNS(ns, "text");
+            t.setAttribute("x", pad + i*step + step/2);
+            t.setAttribute("y", baseY + 16);
+            t.setAttribute("text-anchor", "middle");
+            t.setAttribute("font-size", Math.min(12, step));
+            t.setAttribute("font-family", "monospace");
+            t.setAttribute("fill", structure[i] === "." ? "#9ca3af" : "#111827");
+            t.setAttribute("class", "rna-base");
+            t.textContent = seq[i];
+            svg.appendChild(t);
+        }
+    }
+
+    function render(r) {
+        const yieldColors = {high:"text-success", moderate:"text-primary", low:"text-warning", poor:"text-danger"};
+        const y = document.getElementById("r-yield");
+        y.textContent = r.yield_estimate;
+        y.className = "display-6 fw-bold mt-2 " + (yieldColors[r.yield_estimate] || "");
+        document.getElementById("r-yield-note").textContent =
+            "CAI-based, best calibrated for " + (r.host === "ecoli" ? "this E. coli host" : r.host_name);
+        document.getElementById("r-cai").textContent = r.cai.toFixed(3);
+
+        const fp = r.five_prime_structure || {};
+        const energyEl = document.getElementById("r-energy");
+        if (fp.mfe_kcal_mol !== undefined) {
+            energyEl.textContent = fp.mfe_kcal_mol + "";
+            energyEl.className = "display-6 fw-bold mt-2 " + (fp.warning ? "text-danger" : "text-success");
+            // The whole construct is folded (not just the 5' window) so a downstream hairpin the
+            // start codon pairs with is not missed -- this MFE is the whole molecule's, so it is
+            // not comparable to a fixed threshold across constructs of different length. Whether
+            // the 5' region itself is blocked is read from fp.warning/fp.note below, not this
+            // number.
+            document.getElementById("r-energy-note").textContent = "kcal/mol, whole construct (ViennaRNA)";
+        } else {
+            energyEl.textContent = "GC " + Math.round((fp.gc_fraction||0)*100) + "%";
+            energyEl.className = "display-6 fw-bold mt-2 " + (fp.warning ? "text-danger" : "text-success");
+            document.getElementById("r-energy-note").textContent = fp.method || "";
+        }
+        document.getElementById("r-rna-desc").textContent =
+            (fp.note || "") + (fp.warning ? "  ⚠ a start-blocking hairpin is likely." : "  Looks accessible.");
+        // The diagram shows only the 5' window, not the whole folded construct -- a full-length
+        // fusion (e.g. with the MBP carrier) can run past 1000 nt, which would render as an
+        // unreadable, thousands-of-pixels-wide strip. window_sequence/window_structure fall back
+        // to the full sequence/structure so an older cached response still renders something.
+        drawRNA(fp.window_sequence || fp.sequence, fp.window_structure || fp.structure);
+
+        document.getElementById("r-plen").textContent = r.protein_length;
+        document.getElementById("r-dlen").textContent = r.dna_length;
+        document.getElementById("r-protein").textContent = r.protein;
+        document.getElementById("r-dna").textContent = r.dna;
+
+        document.getElementById("r-components").innerHTML = (r.components||[]).map(c =>
+            `<tr><td class="small">${c.component}</td><td class="font-monospace small text-break">${c.protein}</td><td class="text-end small text-muted">${c.nt_start}–${c.nt_end}</td></tr>`).join("");
+        drawConstructMap(r.components, r.protein_length * 3);
+        const stopEl = document.getElementById("r-stop");
+        stopEl.textContent = r.stop_codon_used
+            ? `Stop codon: ${r.stop_codon_used} (${r.stop_codon_name}) — ${r.stop_codon_note}`
+            : "No stop codon appended.";
+
+        const secEl = document.getElementById("r-secretion");
+        if (r.secretion && r.secretion !== "none") {
+            secEl.classList.remove("d-none");
+            secEl.textContent = `Secretion signal: ${r.secretion} — ${r.secretion_note || ""} `;
+            if (r.secretion_reference && r.secretion_reference_url) {
+                const a = document.createElement("a");
+                a.href = r.secretion_reference_url;
+                a.target = "_blank"; a.rel = "noopener noreferrer";
+                a.textContent = r.secretion_reference;
+                secEl.appendChild(a);
+            }
+        } else {
+            secEl.classList.add("d-none");
+        }
+
+        const sc = r.cleavage || {};
+        const sumoEl = document.getElementById("r-sumo");
+        sumoEl.className = "alert small mb-4 " + (sc.efficient ? "alert-info" : "alert-warning");
+        sumoEl.innerHTML = `<strong>${sc.efficient ? "✓" : "⚠"} ${(r.linker||"sumo").toUpperCase()} cleavage:</strong> ${sc.protease || ""} cuts ${sc.site || ""}, releasing <span class="font-monospace">${sc.released_peptide || ""}</span>. ${sc.note || ""}`;
+
+        // SUMOylation motif scan. Only shown when it found something in a host that HAS the
+        // machinery -- a not-applicable host (E. coli) or a clean peptide is a non-event, and a
+        // panel saying so on every design would be noise.
+        const sumo = r.sumoylation || {};
+        const sumoylEl = document.getElementById("r-sumoylation");
+        if (sumo.applicable && (sumo.sites || []).length) {
+            sumoylEl.classList.remove("d-none");
+            sumoylEl.textContent = "";
+            const head = document.createElement("div");
+            head.innerHTML = `<strong>⚠ ${sumo.sites.length} possible SUMOylation site(s)</strong> — ${sumo.note}`;
+            sumoylEl.appendChild(head);
+            const list = document.createElement("div");
+            list.className = "mt-2 font-monospace small";
+            list.textContent = sumo.sites.map(s =>
+                `K${s.position} (${s.motifs.join(", ")}) …${s.context}…`).join("   ");
+            sumoylEl.appendChild(list);
+            const links = document.createElement("div");
+            links.className = "mt-2";
+            (sumo.tools || []).forEach((t, i) => {
+                if (i) links.appendChild(document.createTextNode(" · "));
+                const a = document.createElement("a");
+                a.href = t.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+                a.textContent = `Check with ${t.name}`;
+                links.appendChild(a);
+            });
+            sumoylEl.appendChild(links);
+        } else {
+            sumoylEl.classList.add("d-none");
+        }
+
+        const hl = r.released_peptide_half_life || {};
+        const hlEl = document.getElementById("r-half-life");
+        if (hl.hours !== undefined) {
+            hlEl.classList.remove("d-none");
+            hlEl.textContent = `Released peptide half-life (N-end rule, ${r.host_name}): ${hl.hours} h, via its N-terminal ${hl.n_terminal}.`;
+        } else {
+            hlEl.classList.add("d-none");
+        }
+
+        const rc = document.getElementById("r-restriction-card");
+        if (!r.avoided_sites || r.avoided_sites.length === 0) { rc.classList.add("d-none"); }
+        else {
+            rc.classList.remove("d-none");
+            const changed = (r.restriction_changes||[]).filter(c => c.removed);
+            const stuck = (r.restriction_changes||[]).filter(c => !c.removed);
+            let html = `<p class="small text-muted">Avoided: ${r.avoided_sites.join(", ")}. `;
+            html += changed.length ? `${changed.length} silent codon swap(s) applied.` : `No sites were present.`;
+            if (stuck.length) html += ` <span class="text-danger">${stuck.length} site(s) could not be removed (they fall on single-codon residues).</span>`;
+            html += `</p>`;
+            if (changed.length) {
+                html += `<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Site</th><th>Codon #</th><th>From</th><th>To</th></tr></thead><tbody>`;
+                html += changed.map(c => `<tr><td class="font-monospace small">${c.site}</td><td>${c.codon_index}</td><td class="font-monospace">${c.from}</td><td class="font-monospace">${c.to}</td></tr>`).join("");
+                html += `</tbody></table></div>`;
+            }
+            document.getElementById("r-restriction").innerHTML = html;
+        }
+        results.classList.remove("d-none");
+        results.scrollIntoView({behavior: "smooth", block: "start"});
+    }
+
+    document.getElementById("r-copy").addEventListener("click", function () {
+        navigator.clipboard.writeText(document.getElementById("r-dna").textContent);
+        this.textContent = "Copied";
+        setTimeout(() => { this.textContent = "Copy DNA"; }, 1500);
+    });
+
+    // Sequence-file export. POSTs the same payload the design used (rather than re-deriving the
+    // construct client-side, which would risk the file disagreeing with what is on screen) and
+    // saves the response as a download.
+    async function downloadConstruct(molecule, format, btn) {
+        if (!currentPayload) return;
+        const original = btn.textContent;
+        btn.disabled = true; btn.textContent = "Preparing…";
+        try {
+            const response = await fetch(
+                `/api/v1/express/download?molecule=${molecule}&format=${format}`, {
+                method: "POST", headers: {"Content-Type": "application/json"},
+                body: JSON.stringify(currentPayload)
+            });
+            if (!response.ok) {
+                let detail = "Could not build the file.";
+                try { detail = (await response.json()).detail || detail; } catch (e) {}
+                btn.textContent = "Failed";
+                document.getElementById("express-error").textContent = detail;
+                document.getElementById("express-error").classList.remove("d-none");
+                setTimeout(() => { btn.textContent = original; }, 2000);
+                return;
+            }
+            const suffix = molecule === "dna" ? "cds" : "protein";
+            const extension = format === "genbank" ? "gb" : "fasta";
+            saveBlob(await response.blob(), `construct_${suffix}.${extension}`);
+            btn.textContent = "Downloaded";
+            setTimeout(() => { btn.textContent = original; }, 1500);
+        } catch (e) {
+            btn.textContent = "Failed";
+            setTimeout(() => { btn.textContent = original; }, 2000);
+        } finally { btn.disabled = false; }
+    }
+    [["r-gb-dna", "dna", "genbank"], ["r-gb-protein", "protein", "genbank"],
+     ["r-fa-dna", "dna", "fasta"], ["r-fa-protein", "protein", "fasta"]].forEach(
+        ([id, molecule, format]) => {
+            document.getElementById(id).addEventListener("click", function () {
+                downloadConstruct(molecule, format, this);
+            });
+        });
+
+    let currentPayload = null;
+
+    function buildPayload() {
+        const enzymes = Array.from(document.querySelectorAll(".enzyme:checked")).map(e => e.value);
+        const linker = document.getElementById("linker").value;
+        // SUMO takes no carrier -- it is already a solubility partner on its own (the server
+        // rejects the combination outright); force this in the payload too so the request matches
+        // what the disabled carrier control in the form already shows.
+        const utr = document.getElementById("upstream_utr").value.trim();
+        return {
+            sequence: document.getElementById("sequence").value,
+            host: document.getElementById("host").value,
+            his_tag: document.getElementById("his_tag").checked,
+            his_position: "N",
+            carrier: linker === "sumo" ? "none" : document.getElementById("carrier").value,
+            add_stop: document.getElementById("add_stop").checked,
+            avoid_sites: enzymes.length ? enzymes : null,
+            stop_codon: document.getElementById("stop_codon").value,
+            upstream_utr: utr || null,
+            linker: linker
+        };
+    }
+
+    // The carrier controls only make sense with TEV -- SUMO is already a strong solubility
+    // partner on its own, so the server rejects carrier+SUMO outright. Disable rather than let a
+    // user hit that error after submitting.
+    function syncLinkerCarrier() {
+        const isSumo = document.getElementById("linker").value === "sumo";
+        document.getElementById("carrier").disabled = isSumo;
+        if (isSumo) { document.getElementById("carrier").value = "none"; }
+        document.getElementById("order-note").textContent =
+            isSumo ? "Order: His6 → SUMO → peptide (no carrier with SUMO)"
+                   : "Order: His6 → carrier → TEV site → peptide";
+    }
+    document.getElementById("linker").addEventListener("change", syncLinkerCarrier);
+    syncLinkerCarrier();
+
+
+    form.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        errorBox.classList.add("d-none"); spinner.classList.remove("d-none"); submit.disabled = true;
+        // A new design invalidates any previous MPEPE score.
+        document.getElementById("r-mpepe-yield").textContent = "—";
+        document.getElementById("r-mpepe-note").textContent = "";
+        try {
+            currentPayload = buildPayload();
+            const response = await fetch("/api/v1/express", {
+                method: "POST", headers: {"Content-Type": "application/json"},
+                body: JSON.stringify(currentPayload)
+            });
+            const data = await response.json();
+            if (!response.ok) { errorBox.textContent = data.detail || "Could not design the construct."; errorBox.classList.remove("d-none"); return; }
+            render(data);
+        } catch (e) {
+            errorBox.textContent = "Could not reach the server: " + e; errorBox.classList.remove("d-none");
+        } finally { spinner.classList.add("d-none"); submit.disabled = false; }
+    });
+
+    // Component colours, matched between the 2D construct map, the legend and the 3Dmol cartoon.
+    const PART_COLORS = {"His6 tag": "0xf59e0b", "carrier": "0x10b981",
+                         "SUMO (cleavable linker)": "0x6366f1",
+                         "TEV site (cleavable linker)": "0x8b5cf6", "peptide": "0xef4444",
+                         "start (Met)": "0x9ca3af"};
+    // A secretion signal's label carries its id ("secretion signal (pelb)"), so it is matched by
+    // prefix rather than exact key.
+    const SIGNAL_COLOR = "0x0ea5e9";
+    function partColor(component) {
+        if (component.startsWith("secretion signal")) return SIGNAL_COLOR;
+        return PART_COLORS[component] || "0x6b7280";
+    }
+
+    // --- 2D construct map -------------------------------------------------------------------
+    // Rounded boxes, one per component, widths proportional to each part's real nucleotide span.
+    // Drawn as inline SVG (not canvas) so the SVG export is the exact object on screen rather
+    // than a re-render, and so PNG/PDF can be rasterised from that same source.
+    function drawConstructMap(components, totalNt) {
+        const svg = document.getElementById("r-map-svg-el");
+        svg.innerHTML = "";
+        if (!components || !components.length || !totalNt) return;
+        const ns = "http://www.w3.org/2000/svg";
+        const W = 960, H = 150, padX = 12, trackY = 46, trackH = 40;
+        svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+        svg.setAttribute("xmlns", ns);
+        const usable = W - padX * 2;
+
+        components.forEach((c, i) => {
+            const x = padX + (c.nt_start / totalNt) * usable;
+            const w = Math.max(2, ((c.nt_end - c.nt_start) / totalNt) * usable);
+            const color = "#" + partColor(c.component).slice(2);
+
+            const rect = document.createElementNS(ns, "rect");
+            rect.setAttribute("x", x); rect.setAttribute("y", trackY);
+            rect.setAttribute("width", w); rect.setAttribute("height", trackH);
+            rect.setAttribute("rx", 8); rect.setAttribute("ry", 8);
+            rect.setAttribute("fill", color);
+            rect.setAttribute("stroke", "#00000022");
+            svg.appendChild(rect);
+
+            // Label inside the box when it fits, otherwise on a staggered line below it with a
+            // leader tick -- a short part (the start Met, a TEV site) would otherwise be unlabelled.
+            const label = document.createElementNS(ns, "text");
+            label.setAttribute("font-size", "11");
+            label.setAttribute("font-family", "system-ui, sans-serif");
+            label.textContent = c.component;
+            if (w > c.component.length * 6.2) {
+                label.setAttribute("x", x + w / 2);
+                label.setAttribute("y", trackY + trackH / 2 + 4);
+                label.setAttribute("text-anchor", "middle");
+                label.setAttribute("fill", "#ffffff");
+            } else {
+                const below = trackY + trackH + 14 + (i % 2) * 14;
+                label.setAttribute("x", x + w / 2);
+                label.setAttribute("y", below);
+                label.setAttribute("text-anchor", "middle");
+                label.setAttribute("fill", "currentColor");
+                const tick = document.createElementNS(ns, "line");
+                tick.setAttribute("x1", x + w / 2); tick.setAttribute("y1", trackY + trackH);
+                tick.setAttribute("x2", x + w / 2); tick.setAttribute("y2", below - 9);
+                tick.setAttribute("stroke", color); tick.setAttribute("stroke-width", "1");
+                svg.appendChild(tick);
+            }
+            svg.appendChild(label);
+        });
+
+        // N/C orientation and the total length, so the picture stands alone once exported.
+        [["N-term", padX, "start"], ["C-term", W - padX, "end"]].forEach(([txt, x, anchor]) => {
+            const t = document.createElementNS(ns, "text");
+            t.setAttribute("x", x); t.setAttribute("y", trackY - 10);
+            t.setAttribute("text-anchor", anchor);
+            t.setAttribute("font-size", "11");
+            t.setAttribute("font-family", "system-ui, sans-serif");
+            t.setAttribute("fill", "currentColor");
+            t.textContent = txt;
+            svg.appendChild(t);
+        });
+        const total = document.createElementNS(ns, "text");
+        total.setAttribute("x", W / 2); total.setAttribute("y", trackY - 10);
+        total.setAttribute("text-anchor", "middle");
+        total.setAttribute("font-size", "11");
+        total.setAttribute("font-family", "system-ui, sans-serif");
+        total.setAttribute("fill", "currentColor");
+        total.textContent = `${totalNt} nt / ${Math.round(totalNt / 3)} aa`;
+        svg.appendChild(total);
+    }
+
+    // Serialise the on-screen SVG standalone: inline the resolved text colour (the map uses
+    // `currentColor`, which means nothing once the file leaves the page) and add the XML
+    // namespace declaration a bare innerHTML clone lacks.
+    function constructMapSvgText() {
+        const src = document.getElementById("r-map-svg-el");
+        const clone = src.cloneNode(true);
+        const resolved = getComputedStyle(src).color || "#111827";
+        clone.querySelectorAll('[fill="currentColor"]').forEach(el => el.setAttribute("fill", resolved));
+        clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+        clone.setAttribute("width", "960"); clone.setAttribute("height", "150");
+        // A white plate behind the map: a transparent PNG/PDF of dark text is unreadable when
+        // dropped into a light document, which is where these exports are going.
+        const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        bg.setAttribute("x", 0); bg.setAttribute("y", 0);
+        bg.setAttribute("width", "960"); bg.setAttribute("height", "150");
+        bg.setAttribute("fill", "#ffffff");
+        clone.insertBefore(bg, clone.firstChild);
+        return '<?xml version="1.0" encoding="UTF-8"?>\n' + clone.outerHTML;
+    }
+
+    function saveBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = filename;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    }
+
+    // PNG and PDF both start from the same serialised SVG, rasterised once at 2x for a usable
+    // print resolution.
+    function constructMapCanvas(scale, callback) {
+        const svgText = constructMapSvgText();
+        const img = new Image();
+        const blob = new Blob([svgText], {type: "image/svg+xml;charset=utf-8"});
+        const url = URL.createObjectURL(blob);
+        img.onload = function () {
+            const canvas = document.createElement("canvas");
+            canvas.width = 960 * scale; canvas.height = 150 * scale;
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            URL.revokeObjectURL(url);
+            callback(canvas);
+        };
+        img.onerror = function () { URL.revokeObjectURL(url); callback(null); };
+        img.src = url;
+    }
+
+    document.getElementById("r-map-svg").addEventListener("click", function () {
+        saveBlob(new Blob([constructMapSvgText()], {type: "image/svg+xml"}),
+                 "construct_map.svg");
+    });
+    document.getElementById("r-map-png").addEventListener("click", function () {
+        constructMapCanvas(2, canvas => {
+            if (!canvas) return;
+            canvas.toBlob(b => saveBlob(b, "construct_map.png"), "image/png");
+        });
+    });
+    document.getElementById("r-map-pdf").addEventListener("click", function () {
+        // A minimal, single-image PDF written by hand rather than pulling in a PDF library: the
+        // page is one rasterised picture, so the file is a fixed 5-object skeleton around a
+        // JPEG-encoded image stream. Keeps the page dependency-free (this project vendors its
+        // JS rather than loading CDNs -- see the 3Dmol note above).
+        constructMapCanvas(2, canvas => {
+            if (!canvas) return;
+            const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+            const binary = atob(dataUrl.split(",")[1]);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+
+            const pw = 960 * 0.75, ph = 150 * 0.75;  // px -> pt at 96 dpi
+            const header = `%PDF-1.4\n`;
+            const objs = [
+                `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`,
+                `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`,
+                `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw.toFixed(2)} ${ph.toFixed(2)}] ` +
+                    `/Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>\nendobj\n`,
+                `4 0 obj\n<< /Length 44 >>\nstream\nq ${pw.toFixed(2)} 0 0 ${ph.toFixed(2)} 0 0 cm /Im0 Do Q\nendstream\nendobj\n`,
+            ];
+            const imgHead = `5 0 obj\n<< /Type /XObject /Subtype /Image /Width ${canvas.width} ` +
+                `/Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 ` +
+                `/Filter /DCTDecode /Length ${bytes.length} >>\nstream\n`;
+            const imgTail = `\nendstream\nendobj\n`;
+
+            const parts = [header, ...objs, imgHead];
+            const encoder = new TextEncoder();
+            let chunks = parts.map(p => encoder.encode(p));
+            chunks.push(bytes);
+            chunks.push(encoder.encode(imgTail));
+
+            // Byte offsets for the xref table must be counted over the real bytes, not the
+            // string lengths (the JPEG stream is binary).
+            const offsets = [];
+            let running = chunks[0].length;  // after the header
+            for (let i = 1; i <= 4; i++) { offsets.push(running); running += chunks[i].length; }
+            offsets.push(running);  // object 5 starts here
+
+            const bodyLength = chunks.reduce((n, c) => n + c.length, 0);
+            let xref = `xref\n0 6\n0000000000 65535 f \n`;
+            offsets.forEach(o => { xref += String(o).padStart(10, "0") + " 00000 n \n"; });
+            xref += `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${bodyLength}\n%%EOF\n`;
+            chunks.push(encoder.encode(xref));
+
+            saveBlob(new Blob(chunks, {type: "application/pdf"}), "construct_map.pdf");
+        });
+    });
+
+    // MPEPE: a learned upgrade on the CAI-band yield_estimate, opt-in because a call takes ~4
+    // minutes (no warm server; loads TensorFlow/Theano and a 10-model ensemble from disk).
+    document.getElementById("r-mpepe-btn").addEventListener("click", async function () {
+        if (!currentPayload) return;
+        const btn = this, out = document.getElementById("r-mpepe-yield"), note = document.getElementById("r-mpepe-note");
+        btn.disabled = true;
+        out.textContent = "…";
+        note.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Scoring (~4 min — MPEPE loads a full model ensemble on every call)…';
+        try {
+            const response = await fetch("/api/v1/express/mpepe-yield", {
+                method: "POST", headers: {"Content-Type": "application/json"},
+                body: JSON.stringify(currentPayload)
+            });
+            const data = await response.json();
+            if (!data.available || data.probability === null || data.probability === undefined) {
+                out.textContent = "—";
+                note.textContent = data.note || "MPEPE unavailable.";
+                return;
+            }
+            out.textContent = (data.probability * 100).toFixed(0) + "%";
+            note.textContent = `High-expression probability (±${data.std !== null ? data.std.toFixed(2) : "?"} across the ensemble). ${data.note || ""}`;
+        } catch (e) {
+            out.textContent = "—";
+            note.textContent = "Could not reach the server: " + e;
+        } finally { btn.disabled = false; }
+    });
+})();
+</script>
+{% endblock %}

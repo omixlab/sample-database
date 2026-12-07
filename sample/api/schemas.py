@@ -140,6 +140,8 @@ class ModelInfo(BaseModel):
     assay_type: Optional[str] = None
     learning_task: Optional[str] = None
     feature_block: Optional[str] = None
+    engine: Optional[str] = None
+    validation_method: Optional[str] = None
     metrics: Dict[str, Any] = Field(default_factory=dict)
 
     # `model_id` collides with Pydantic v2's protected `model_` namespace; the field is part of
@@ -237,6 +239,9 @@ class PredictionRow(BaseModel):
                           "an older release) and so was never checked.")
     error: Optional[str] = Field(
         None, description="Why this row could not be scored. Set per row, not per job.")
+    details: Optional[Dict[str, Any]] = Field(
+        None, description="Optional engine-specific details (e.g., kNN LCB95, conformal 90% PI, "
+                          "neighbor similarity, abstention reason).")
 
 
 class JobResults(BaseModel):
@@ -320,21 +325,29 @@ class BioactivityLink(BaseModel):
     url: Optional[str] = None
 
 
-class SimilarityHit(BaseModel):
-    """One near-identity match from the PepMatch index."""
-
-    entry_id: str
-    matched_sequence: Optional[str] = None
-    mismatches: int = Field(
-        description="Substitutions between query and hit. Exact, not an alignment score.")
-    identity: float = Field(description="Percent identity over the query length.")
-    query_length: int
-
-
 class AnnotationRequest(BaseModel):
     """A request to annotate one sequence."""
 
     sequence: str = Field(description="Query sequence, plain or FASTA.")
+
+
+class BatchAnnotationRequest(BaseModel):
+    """A request to annotate one or more peptide sequences (plain lines or multi-FASTA)."""
+
+    sequences: str = Field(description="One or more peptide sequences in plain text or FASTA format (up to 50).")
+    include_pfam: bool = Field(True, description="Run batched Pfam-A hmmsearch (--cut_ga).")
+    include_sample_hmms: bool = Field(True, description="Run batched sAMPle derived HMM profile scan (hmmscan).")
+    include_knn: bool = Field(True, description="Run distance-weighted uncertainty-gated ESM-2 kNN predictions.")
+
+
+class BatchAnnotationResponse(BaseModel):
+    """Structured annotation results for a batch of one or more peptides."""
+
+    count: int
+    valid_count: int
+    tools_status: Dict[str, Any] = Field(default_factory=dict)
+    validation_summary: Optional[Dict[str, Any]] = None
+    results: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class AnnotationJobAccepted(BaseModel):
@@ -423,3 +436,235 @@ class ErrorResponse(BaseModel):
 # `Peptide` refers to `Family` and `Reference` by name because they are declared after it. Pydantic
 # resolves those forward references here, once every model in the module exists.
 Peptide.model_rebuild()
+
+
+class BiologicalTarget(BaseModel):
+    """An organism or cell line peptides were measured against, strains folded in."""
+
+    target: str = Field(description="The organism or cell line name.")
+    taxid: Optional[int] = Field(
+        None, description="NCBI Taxonomy id, where the source recorded one.")
+    n_peptides: int = Field(
+        description="Released peptides with at least one measurement against this target. "
+                    "De-duplicated across strains, so a peptide tested against three strains "
+                    "of one organism counts once.")
+    n_activities: int = Field(description="Measurements against this target and its strains.")
+    n_names: int = Field(
+        description="How many stored target_organism spellings fold into this one, counting "
+                    "itself. Greater than 1 means named strains or sub-lines were folded in "
+                    "(Escherichia coli covers 523).")
+
+
+class TargetActivity(BaseModel):
+    """One measurement against a target, with the peptide it was measured on."""
+
+    entry_id: str
+    sequence: str
+    length: int
+    activity_group: Optional[str] = None
+    activity_type: Optional[str] = Field(None, description="Assay, e.g. MIC, IC50.")
+    value: Optional[float] = Field(None, description="As reported, in `unit`.")
+    unit: Optional[str] = None
+    value_uM: Optional[float] = Field(
+        None, description="The measurement in micromolar, where it could be converted. Null for "
+                          "a percentage or a unit this release cannot convert.")
+    potency: Optional[float] = Field(
+        None, description="-log10 of the molar concentration, so higher is more potent. Null "
+                          "wherever value_uM is. Derived by dividing a mass concentration by "
+                          "molecular weight, so do not correlate it against molecular weight; "
+                          "use /targets/{target}/sar, which ranks within one reported unit.")
+    target_organism: Optional[str] = Field(
+        None, description="The stored name, which may be a strain of the requested target.")
+    target_taxid: Optional[int] = None
+    is_anomaly: Optional[bool] = Field(
+        None, description="True when the peptide sequence was flagged as an Isolation Forest anomaly.")
+
+
+class SarDescriptor(BaseModel):
+    """One descriptor's rank correlation with activity against a target."""
+
+    key: str = Field(description="Descriptor id, as /targets/{target}/sar/plot takes it.")
+    label: str
+    n: int = Field(description="Peptides the coefficient was computed over.")
+    rho: float = Field(description="Spearman rank correlation against activity. Positive means "
+                                   "the descriptor rises as activity does.")
+    p_value: float
+    q_value: float = Field(description="Benjamini-Hochberg adjusted across the descriptor set.")
+    significant: bool = Field(description="q <= 0.05.")
+    median: float = Field(description="Median descriptor value across the cohort.")
+    by_quartile: List[Optional[float]] = Field(
+        description="Median descriptor value within each activity quartile, least active first.")
+
+
+class SarQuartile(BaseModel):
+    """One activity quartile of a SAR cohort."""
+
+    label: str
+    n: int
+    activity_median: float
+    activity_min: float
+    activity_max: float
+
+
+class SarReport(BaseModel):
+    """Which descriptors track activity against one target.
+
+    Requires both an assay metric and a unit. Measurements of different assays are not on one
+    scale, and neither are different units: converting them to a common molar potency divides by
+    molecular weight, which is itself one of the descriptors under test, so the correlation would
+    partly measure the conversion. When either is missing, `ready` is false, `rows` is empty and
+    `caveats` says so.
+    """
+
+    target: str
+    activity_group: str
+    metric: str
+    unit: str
+    exclude_anomalies: bool = False
+    group_by: str = Field(description="How repeats were collapsed: 'sequence' or 'entry'.")
+    group_by_label: str
+    n_entries: int = Field(description='Released records the cohort was built from.')
+    n_merged: int = Field(
+        description='How many records the grouping merged. Zero means the two groupings agree '
+                    'on this cohort, which is the usual case.')
+    ready: bool = Field(description="False when the report could not be computed; see caveats.")
+    n_peptides: int
+    n_activities: int
+    n_measured: int
+    activity_label: str = Field(
+        description="What the correlation ranks against, e.g. 'Activity (-log10 uM)'.")
+    unit_is_concentration: bool = Field(
+        description="True when a smaller reported value means a more active peptide.")
+    rows: List[SarDescriptor] = Field(default_factory=list)
+    quartiles: List[SarQuartile] = Field(default_factory=list)
+    caveats: List[str] = Field(default_factory=list)
+
+
+class PdfSubmissionStage(BaseModel):
+    """Progress of one stage in the asynchronous PDF extraction & enrichment pipeline."""
+
+    stage: str
+    label: str
+    status: str = Field(description="pending, running, done, skipped, or failed.")
+    detail: str = ""
+
+
+class PdfSubmissionOutcome(BaseModel):
+    """Disposition of one approved peptide from a PDF extraction job."""
+
+    entry_id: str = Field(description="Assigned existing or newly created SAMPLE identifier.")
+    disposition: str = Field(description="'existing_entry' when merged into an existing record, or 'new_entry'.")
+    sequence: str
+    peptide_name: Optional[str] = None
+    activities_added: int = 0
+    enrichment: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Status of post-approval descriptor, 3D structure, and Pfam/family enrichment.",
+    )
+
+
+class PdfSubmissionJobStatus(BaseModel):
+    """Public status snapshot for an asynchronous PDF upload extraction & enrichment job."""
+
+    job_id: str
+    filename: str
+    reference: str
+    doi: Optional[str] = None
+    pmid: Optional[str] = None
+    submitter_name: str
+    submitter_institution: str
+    notes: Optional[str] = None
+    pipeline_status: str = Field(description="queued, running, awaiting_admin, or failed.")
+    current_stage: Optional[str] = None
+    stages: List[PdfSubmissionStage] = Field(default_factory=list)
+    extracted: List[Dict[str, Any]] = Field(default_factory=list)
+    admin_status: str = Field(description="pending, approved, enriching, completed, or rejected.")
+    admin_response: Optional[str] = None
+    reviewed_by: Optional[str] = None
+    reviewed_at: Optional[str] = None
+    outcomes: List[PdfSubmissionOutcome] = Field(default_factory=list)
+    enrichment_status: str = Field(description="idle, running, completed, or failed.")
+    error: Optional[str] = None
+    created_at: str
+    updated_at: str
+
+
+class AdmetRequest(BaseModel):
+    """Request for sample-cleaver v3.0 proteolytic half-life, cleavage, and ADMET prediction."""
+
+    sequences: str = Field(description="One or more peptide sequences (plain lines or multi-FASTA, up to 50).")
+    environment: str = Field(
+        "Human Plasma",
+        description="Primary physiological compartment: Human Plasma, Human Serum, Mammalian Plasma, "
+                    "Mammalian Serum, Whole Blood, or Simulated Intestinal Fluid (SIF).",
+    )
+
+
+class ExpressionRequest(BaseModel):
+    """Request to design a synthetic-gene expression construct (without ColabFold 3D modeling)."""
+
+    sequence: str = Field(description="Peptide to express, one-letter code.")
+    host: str = Field("ecoli", description="Expression host: ecoli, yeast, human or pichia.")
+    his_tag: bool = Field(True, description="Add a hexahistidine purification tag.")
+    his_position: str = Field("N", description="'N' or 'C' terminus for the His-tag.")
+    carrier: str = Field("none", description="Carrier: none, trx, mbp or gst (must be 'none' with linker='sumo').")
+    add_stop: bool = Field(True, description="Append a stop codon.")
+    custom_carrier: Optional[str] = Field(None, description="Optional custom carrier protein sequence.")
+    avoid_sites: Optional[List[str]] = Field(None, description="Restriction enzymes or sites to eliminate via silent swaps.")
+    stop_codon: str = Field("TAA", description="Stop codon when add_stop=True: TAA, TAG, or TGA.")
+    upstream_utr: Optional[str] = Field(None, description="Optional vector 5' UTR / RBS sequence for 5' mRNA folding.")
+    linker: str = Field("sumo", description="Cleavable linker: 'sumo' or 'tev'.")
+    secretion: str = Field("none", description="Host-compatible secretion signal or 'none'.")
+
+
+class ExpressionComponent(BaseModel):
+    """One component of the assembled synthetic-gene construct and its nucleotide span."""
+
+    component: str
+    protein: str
+    nt_start: int
+    nt_end: int
+
+
+class ExpressionResult(BaseModel):
+    """Designed synthetic-gene expression construct with codon optimization, mRNA folding, and yield outlook."""
+
+    host: str
+    host_name: str
+    protein: str
+    protein_length: int
+    dna: str
+    dna_length: int
+    components: List[ExpressionComponent] = Field(default_factory=list)
+    his_tag: bool
+    his_position: Optional[str] = None
+    carrier: Optional[str] = None
+    carrier_note: Optional[str] = None
+    stop_codon: bool
+    stop_codon_used: Optional[str] = None
+    stop_codon_name: Optional[str] = None
+    stop_codon_note: Optional[str] = None
+    cai: float
+    five_prime_structure: Dict[str, Any] = Field(default_factory=dict)
+    cleavage: Dict[str, Any] = Field(default_factory=dict)
+    linker: str = "sumo"
+    secretion: str = "none"
+    secretion_note: str = ""
+    secretion_reference: str = ""
+    secretion_reference_url: str = ""
+    yield_estimate: str
+    sumoylation: Dict[str, Any] = Field(default_factory=dict)
+    released_peptide_half_life: Dict[str, Any] = Field(default_factory=dict)
+    peptide_cai_alone: float = 0.0
+    avoided_sites: List[str] = Field(default_factory=list)
+    restriction_changes: List[Dict[str, Any]] = Field(default_factory=list)
+    restriction_sites_remaining: int = 0
+
+
+class ExpressionYieldResult(BaseModel):
+    """Learned E. coli expression yield estimate (MPEPE ensemble)."""
+
+    available: bool
+    probability: Optional[float] = None
+    std: Optional[float] = None
+    note: str = ""

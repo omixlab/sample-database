@@ -195,7 +195,12 @@ EXTRACTION_SOURCE_DIRS: Tuple[str, ...] = ("pubmed", "scopus", "google_patents",
 # which does not carry that dependency -- can share the one allow-list instead of maintaining a
 # second copy that could drift from it.
 EDITABLE_PEPTIDE_FIELDS: Tuple[str, ...] = (
-    "sequence", "SMILES", "source", "Biological_Activity", "Reference")
+    "sequence", "SMILES", "source", "source_organism", "Biological_Activity", "Reference")
+
+# `activities` columns an administrator may correct by hand through `/admin/issues`, and the only
+# ones `sample.serialize.load_sql_database` reapplies from `activity_overrides` after a rebuild.
+EDITABLE_ACTIVITY_FIELDS: Tuple[str, ...] = (
+    "activity_group", "target_organism", "activity_type", "value", "unit", "mechanism_of_action")
 
 
 def iter_extraction_files(base_dir: str) -> List[str]:

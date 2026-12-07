@@ -1,0 +1,27 @@
+{
+    "type": "object",
+    "properties": {
+        "peptides": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "peptide_name": {"type": "string"},
+                    "biological_activities": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "activity_group": {"type": ["string", "null"]},
+                                "target_organism_or_cell": {"type": ["string", "null"]},
+                                "activity_type": {"type": ["string", "null"]},
+                                "activity_value": {"type": ["number", "null"]},
+                                "activity_unit": {"type": ["string", "null"]}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,611 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card p-4 mb-4">
+    <h1 class="display-6 fw-bold mb-2"><span class="text-gradient">Submit a Peptide, Activity, or Research PDF</span></h1>
+    <p class="text-muted mb-0">
+        Contribute a newly characterized peptide (with one or multiple biological activities), add experimental
+        bioactivity measurements to an existing sAMPle record, or upload a research PDF to run the full sAMPle
+        automated extraction and LLM refinement pipeline in the background. Submissions require an
+        <strong>administrator-approved contributor account</strong>, a verifiable <strong>reference (DOI / PMID)</strong>
+        for every activity, your <strong>name</strong>, and your <strong>institution</strong>, and are reviewed by
+        administrators before publication.
+    </p>
+</div>
+
+{% if not contributor %}
+<div class="card p-4 text-center">
+    <div class="py-3 mx-auto" style="max-width: 560px;">
+        <h2 class="h4 fw-bold mb-2">Contributor Sign-In Required</h2>
+        <p class="text-muted mb-4">
+            To protect database integrity, only registered contributors whose accounts have been
+            <strong>approved by an administrator</strong> (or signed-in administrators) may submit
+            peptides, bioactivities, or research PDFs.
+        </p>
+        <div class="d-flex justify-content-center gap-2 flex-wrap">
+            <a href="/login?next={{ submit_next_url|urlencode }}" class="btn btn-gradient px-4">Sign In to Submit</a>
+            <a href="/register" class="btn btn-outline-primary px-4">Register Contributor Account</a>
+        </div>
+        <p class="small text-muted mt-3 mb-0">
+            Are you a sAMPle curator? <a href="/admin/login">Sign in via Administration</a>.
+        </p>
+    </div>
+</div>
+{% else %}
+
+<div class="alert alert-info d-flex justify-content-between align-items-center flex-wrap gap-2 py-2 px-3 mb-4 small" role="status">
+    <div>
+        Submitting as <strong>{{ contributor.full_name }}</strong>
+        (<code>{{ contributor.username }}</code> &middot; {{ contributor.institution }})
+    </div>
+    <div class="d-flex gap-2">
+        <a href="/account" class="btn btn-outline-primary btn-sm py-0 px-2">My Submissions</a>
+        {% if contributor.kind == 'user' %}
+        <form method="post" action="/logout" class="m-0">
+            <button type="submit" class="btn btn-outline-secondary btn-sm py-0 px-2">Sign out</button>
+        </form>
+        {% endif %}
+    </div>
+</div>
+
+{% if submitted_id %}
+<div class="alert alert-success" role="status">
+    <strong>Thank you!</strong> Submission <strong>#{{ submitted_id }}</strong> has been queued for administrator review.
+</div>
+{% endif %}
+{% if error %}
+<div class="alert alert-danger" role="alert">{{ error }}</div>
+{% endif %}
+
+<div class="card p-4">
+    <!-- Mode selector -->
+    <div class="mb-4">
+        <label class="form-label small text-muted text-uppercase fw-bold d-block">Contribution Mode</label>
+        <div class="btn-group w-100 flex-wrap" role="group" aria-label="Submission mode">
+            <input type="radio" class="btn-check" name="mode_selector" id="modePeptide"
+                   value="new_peptide" {{ 'checked' if submission_type == 'new_peptide' else '' }}>
+            <label class="btn btn-outline-primary" for="modePeptide">New Peptide Record</label>
+
+            <input type="radio" class="btn-check" name="mode_selector" id="modeActivity"
+                   value="new_activity" {{ 'checked' if submission_type == 'new_activity' else '' }}>
+            <label class="btn btn-outline-primary" for="modeActivity">New Activity (Existing Peptide)</label>
+
+            <input type="radio" class="btn-check" name="mode_selector" id="modePdf"
+                   value="upload_pdf" {{ 'checked' if submission_type == 'upload_pdf' else '' }}>
+            <label class="btn btn-outline-primary" for="modePdf">Upload Research PDF (Pipeline Extraction)</label>
+        </div>
+    </div>
+
+    <div id="submitFeedback" class="alert d-none py-2 small mb-3" role="status"></div>
+
+    <form id="communitySubmitForm" method="post" action="/submit" enctype="multipart/form-data">
+        <input type="hidden" id="hiddenSubType" name="submission_type" value="{{ submission_type }}">
+        <input type="hidden" id="hiddenActivitiesJson" name="activities_json" value="[]">
+        {# Legacy single-activity hidden mirrors for graceful non-JS compatibility #}
+        <input type="hidden" id="legacyActGroup" name="activity_group" value="">
+        <input type="hidden" id="legacyTargetOrg" name="target_organism" value="">
+        <input type="hidden" id="legacyMetric" name="activity_type" value="">
+        <input type="hidden" id="legacyValue" name="value" value="">
+        <input type="hidden" id="legacyUnit" name="unit" value="">
+        <input type="hidden" id="legacyMoa" name="mechanism_of_action" value="">
+
+        {# Honeypot field for bots #}
+        <div class="d-none" aria-hidden="true">
+            <label for="subWebsite">Website</label>
+            <input type="text" id="subWebsite" name="website" tabindex="-1" autocomplete="off">
+        </div>
+
+        <!-- Mode A: Upload PDF -->
+        <div id="pdfUploadBlock" class="mb-4 {{ '' if submission_type == 'upload_pdf' else 'd-none' }}">
+            <div class="alert alert-info small mb-3">
+                <strong>Background Extraction &amp; Enrichment Pipeline:</strong> Uploaded PDFs are processed asynchronously
+                using the same pipeline as the core sAMPle corpus &mdash; text &amp; table parsing (M peptides &times; N activities),
+                known-peptide search, LangExtract, and LLM refinement. You will immediately receive a permanent <strong>Job ID link</strong> to
+                track progress, read the administrator's response, see whether each peptide matched an existing record or
+                received a new <code>SAMPLE</code> ID, and follow automated descriptor, 3D structure, and domain/family computation.
+            </div>
+            <label for="subPdfFile" class="form-label small text-muted text-uppercase fw-bold">
+                Research Article or Patent PDF (max 25 MB) <span class="text-danger">*</span>
+            </label>
+            <input type="file" class="form-control mb-3" id="subPdfFile" name="pdf_file" accept=".pdf,application/pdf">
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" value="1"
+                       id="subBypassCache" name="bypass_cache">
+                <label class="form-check-label fw-semibold" for="subBypassCache">
+                    Bypass cached results
+                </label>
+            </div>
+            <div class="form-text">
+                Results are cached against the PDF's exact checksum, so re-submitting the same file normally returns
+                the stored extraction immediately. Tick this to re-run every stage instead.
+            </div>
+        </div>
+
+        <!-- Mode B: Existing Peptide Target -->
+        <div id="existingPeptideBlock" class="mb-4 {{ '' if submission_type == 'new_activity' else 'd-none' }}">
+            <h2 class="h6 fw-bold text-uppercase text-muted mb-3">Existing Peptide</h2>
+            <div class="row g-3">
+                <div class="col-md-5">
+                    <label for="subEntryId" class="form-label small text-muted text-uppercase fw-bold">
+                        sAMPle Entry ID <span class="text-danger">*</span>
+                    </label>
+                    <input class="form-control font-monospace" id="subEntryId" name="entry_id"
+                           value="{{ prefill_entry_id }}" placeholder="SAMPLE0000000001">
+                </div>
+                {% if existing_peptide %}
+                <div class="col-md-7 d-flex align-items-end">
+                    <div class="alert alert-info py-2 px-3 small mb-0 w-100">
+                        Target: <strong class="font-monospace">{{ existing_peptide.entry_id }}</strong>
+                        &mdash; <span class="font-monospace">{{ existing_peptide.sequence[:40] }}{{ '...' if existing_peptide.sequence|length > 40 else '' }}</span>
+                        <a href="/search/peptide/{{ existing_peptide.entry_id }}" target="_blank" class="ms-2">view &#8599;</a>
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Mode C: New Peptide Details -->
+        <div id="newPeptideBlock" class="mb-4 {{ '' if submission_type == 'new_peptide' else 'd-none' }}">
+            <h2 class="h6 fw-bold text-uppercase text-muted mb-3">Peptide Information</h2>
+            <div class="row g-3">
+                <div class="col-md-12">
+                    <label for="subSequence" class="form-label small text-muted text-uppercase fw-bold">
+                        Amino Acid Sequence (1-letter code) <span class="text-danger">*</span>
+                    </label>
+                    <textarea class="form-control font-monospace" id="subSequence" name="sequence" rows="2"
+                              placeholder="e.g. GIGKFLHSAKKFGKAFVGEIMNS"></textarea>
+                </div>
+                <div class="col-md-4">
+                    <label for="subPeptideName" class="form-label small text-muted text-uppercase fw-bold">Peptide Name (optional)</label>
+                    <input class="form-control" id="subPeptideName" name="peptide_name" placeholder="e.g. Magainin-3">
+                </div>
+                <div class="col-md-4">
+                    <label for="subSourceOrg" class="form-label small text-muted text-uppercase fw-bold">Source Organism (optional)</label>
+                    <input class="form-control" id="subSourceOrg" name="source_organism" placeholder="e.g. Xenopus laevis or Synthetic">
+                </div>
+                <div class="col-md-4">
+                    <label for="subSmiles" class="form-label small text-muted text-uppercase fw-bold">SMILES (optional)</label>
+                    <input class="form-control font-monospace" id="subSmiles" name="smiles" placeholder="Optional chemical SMILES">
+                </div>
+            </div>
+        </div>
+
+        <!-- Provenance & Contributor Details (with bidirectional DOI <-> PMID search) -->
+        <div class="mb-4 border-top pt-4">
+            <h2 class="h6 fw-bold text-uppercase text-muted mb-3">Primary Reference &amp; Contributor Attribution</h2>
+            <div class="row g-3">
+                <div class="col-md-5">
+                    <label for="subDoi" class="form-label small text-muted text-uppercase fw-bold">
+                        DOI (auto-searches PMID)
+                    </label>
+                    <input class="form-control font-monospace" id="subDoi" name="doi"
+                           placeholder="e.g. 10.1021/acs.jmedchem.xxxxxxx">
+                </div>
+                <div class="col-md-4">
+                    <label for="subPmid" class="form-label small text-muted text-uppercase fw-bold">
+                        PubMed ID / PMID (auto-searches DOI)
+                    </label>
+                    <input class="form-control font-monospace" id="subPmid" name="pmid"
+                           placeholder="e.g. 12345678">
+                </div>
+                <div class="col-md-3 d-flex align-items-end">
+                    <button type="button" class="btn btn-outline-primary w-100" id="mainRefLookupBtn">
+                        Search DOI &harr; PMID
+                    </button>
+                </div>
+                <div class="col-12 mt-1">
+                    <div id="mainRefLookupStatus" class="small text-muted"></div>
+                </div>
+
+                <div class="col-md-12">
+                    <label for="subReference" class="form-label small text-muted text-uppercase fw-bold">
+                        Literature or Patent Reference (DOI, PMID, Patent ID, or Citation) <span class="text-danger">*</span>
+                    </label>
+                    <textarea class="form-control" id="subReference" name="reference" rows="2" required
+                              placeholder="Auto-filled from DOI/PMID lookup, or enter DOI / PMID / patent / full citation"></textarea>
+                </div>
+                <div class="col-md-4">
+                    <label for="subName" class="form-label small text-muted text-uppercase fw-bold">
+                        Your Full Name <span class="text-danger">*</span>
+                    </label>
+                    <input class="form-control" id="subName" name="submitter_name" maxlength="128"
+                           value="{{ contributor.full_name if contributor else '' }}" required>
+                </div>
+                <div class="col-md-4">
+                    <label for="subInst" class="form-label small text-muted text-uppercase fw-bold">
+                        Institution / Affiliation <span class="text-danger">*</span>
+                    </label>
+                    <input class="form-control" id="subInst" name="submitter_institution" maxlength="255"
+                           value="{{ contributor.institution if contributor else '' }}" required
+                           placeholder="e.g. Federal University of Pelotas">
+                </div>
+                <div class="col-md-4">
+                    <label for="subEmail" class="form-label small text-muted text-uppercase fw-bold">Email (optional)</label>
+                    <input type="email" class="form-control" id="subEmail" name="submitter_email" maxlength="255"
+                           value="{{ contributor.email if contributor else '' }}"
+                           placeholder="Only visible to admins for follow-up">
+                </div>
+                <div class="col-md-12">
+                    <label for="subNotes" class="form-label small text-muted text-uppercase fw-bold">Additional Notes for Reviewers (optional)</label>
+                    <textarea class="form-control" id="subNotes" name="notes" rows="2"
+                              placeholder="Assay buffer, strain details, chemical modifications, or table/figure number in the paper..."></textarea>
+                </div>
+            </div>
+        </div>
+
+        <!-- Biological Activity Measurements (supports multiple activities per submission, each linked to a DOI/PMID) -->
+        <div id="activityBlock" class="mb-4 border-top pt-4 {{ 'd-none' if submission_type == 'upload_pdf' else '' }}">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                <div>
+                    <h2 class="h6 fw-bold text-uppercase text-muted mb-1">Biological Activity Measurements</h2>
+                    <p class="small text-muted mb-0">
+                        Add one or multiple biological activities in this submission. Every activity must be linked to a reference (DOI / PMID).
+                    </p>
+                </div>
+                <button type="button" class="btn btn-outline-primary btn-sm" id="addActivityBtn">
+                    + Add Another Activity
+                </button>
+            </div>
+            <div id="activitiesContainer" class="d-flex flex-column gap-3 mt-3"></div>
+        </div>
+
+        <!-- Cloudflare Turnstile -->
+        <div class="mb-4">
+            {% if turnstile_site_key %}
+            <label class="form-label small text-muted text-uppercase fw-bold d-block">
+                Human Verification <span class="text-danger">*</span>
+            </label>
+            <div id="submitTurnstile" class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}"></div>
+            {% elif not turnstile_bypassed %}
+            <div class="alert alert-secondary py-2 small mb-0">
+                <strong>Verification required:</strong> Submissions are currently disabled because
+                <code>CLOUDFLARE_TURNSTILE_KEY</code> / <code>CLOUDFLARE_TURNSTILE_SECRET</code> are not configured on this server.
+            </div>
+            {% endif %}
+        </div>
+
+        <div class="d-flex justify-content-end gap-2">
+            <a href="/" class="btn btn-outline-secondary">Cancel</a>
+            <button type="submit" class="btn btn-gradient px-4" id="submitDataBtn">Submit for Admin Review</button>
+        </div>
+    </form>
+</div>
+
+{% if turnstile_site_key %}
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+{% endif %}
+<script src="/static/js/ref_lookup.js"></script>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const formEl = document.getElementById("communitySubmitForm");
+    const hiddenType = document.getElementById("hiddenSubType");
+    const hiddenActs = document.getElementById("hiddenActivitiesJson");
+    const pdfBlock = document.getElementById("pdfUploadBlock");
+    const newPepBlock = document.getElementById("newPeptideBlock");
+    const existPepBlock = document.getElementById("existingPeptideBlock");
+    const actBlock = document.getElementById("activityBlock");
+    const pdfInput = document.getElementById("subPdfFile");
+    const seqEl = document.getElementById("subSequence");
+    const entryEl = document.getElementById("subEntryId");
+    const feedbackEl = document.getElementById("submitFeedback");
+    const submitBtn = document.getElementById("submitDataBtn");
+    const hasTurnstile = Boolean(document.getElementById("submitTurnstile"));
+
+    const mainDoi = document.getElementById("subDoi");
+    const mainPmid = document.getElementById("subPmid");
+    const mainRef = document.getElementById("subReference");
+    const mainStatus = document.getElementById("mainRefLookupStatus");
+    const mainLookupBtn = document.getElementById("mainRefLookupBtn");
+    const activitiesContainer = document.getElementById("activitiesContainer");
+    const addActivityBtn = document.getElementById("addActivityBtn");
+
+    function currentMode() {
+        const checked = document.querySelector('input[name="mode_selector"]:checked');
+        return checked ? checked.value : "new_peptide";
+    }
+
+    function escapeHtml(s) {
+        return String(s || "").replace(/[&<>"']/g, (m) => (
+            {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[m]
+        ));
+    }
+
+    function createActivityCard(initial = {}) {
+        const card = document.createElement("div");
+        card.className = "border rounded p-3 bg-body-tertiary activity-card";
+        card.innerHTML = `
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="small fw-bold text-uppercase text-muted activity-row-title">Activity</span>
+                <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 remove-activity-btn">Remove</button>
+            </div>
+            <div class="row g-2">
+                <div class="col-md-4">
+                    <label class="form-label small text-muted text-uppercase fw-bold mb-1">Activity Group</label>
+                    <select class="form-select form-select-sm" data-field="activity_group">
+                        <option value="">Select group...</option>
+                        <option value="antibacterial">Antibacterial</option>
+                        <option value="anticancer">Anticancer</option>
+                        <option value="antifungal">Antifungal</option>
+                        <option value="antiviral">Antiviral</option>
+                        <option value="antiparasitic">Antiparasitic</option>
+                        <option value="antimicrobial">Antimicrobial (general)</option>
+                        <option value="hemolytic">Hemolytic</option>
+                        <option value="cytotoxic">Cytotoxic</option>
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small text-muted text-uppercase fw-bold mb-1">
+                        Target Organism / Cell Line <span class="text-danger act-target-star">*</span>
+                    </label>
+                    <input class="form-control form-control-sm" data-field="target_organism"
+                           placeholder="e.g. Escherichia coli ATCC 25922 or HeLa">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small text-muted text-uppercase fw-bold mb-1">Assay Metric</label>
+                    <input class="form-control form-control-sm" data-field="activity_type" placeholder="e.g. MIC, IC50, MBC, EC50">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small text-muted text-uppercase fw-bold mb-1">Measured Value</label>
+                    <input class="form-control form-control-sm font-monospace" data-field="value" placeholder="e.g. 4.0">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small text-muted text-uppercase fw-bold mb-1">Unit</label>
+                    <input class="form-control form-control-sm font-monospace" data-field="unit" placeholder="e.g. uM, ug/mL">
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small text-muted text-uppercase fw-bold mb-1">Mechanism of Action (optional)</label>
+                    <input class="form-control form-control-sm" data-field="mechanism_of_action" placeholder="e.g. Membrane permeabilization">
+                </div>
+            </div>
+            <div class="border-top mt-3 pt-2">
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                    <span class="small fw-semibold text-muted">Activity Reference (DOI / PMID) <span class="text-danger">*</span></span>
+                    <div class="form-check form-check-inline mb-0">
+                        <input class="form-check-input use-main-ref-chk" type="checkbox" checked>
+                        <label class="form-check-label small">Use primary reference above</label>
+                    </div>
+                </div>
+                <div class="row g-2">
+                    <div class="col-md-4">
+                        <input class="form-control form-control-sm font-monospace" data-field="doi"
+                               placeholder="DOI (e.g. 10.1021/...)">
+                    </div>
+                    <div class="col-md-3">
+                        <input class="form-control form-control-sm font-monospace" data-field="pmid"
+                               placeholder="PMID (e.g. 12345678)">
+                    </div>
+                    <div class="col-md-5">
+                        <input class="form-control form-control-sm" data-field="reference"
+                               placeholder="Reference / citation for this activity">
+                    </div>
+                </div>
+                <div class="small text-muted act-ref-status mt-1"></div>
+            </div>
+        `;
+
+        if (initial.activity_group) card.querySelector('[data-field="activity_group"]').value = initial.activity_group;
+        if (initial.target_organism) card.querySelector('[data-field="target_organism"]').value = initial.target_organism;
+        if (initial.activity_type) card.querySelector('[data-field="activity_type"]').value = initial.activity_type;
+        if (initial.value !== undefined && initial.value !== null) card.querySelector('[data-field="value"]').value = initial.value;
+        if (initial.unit) card.querySelector('[data-field="unit"]').value = initial.unit;
+        if (initial.mechanism_of_action) card.querySelector('[data-field="mechanism_of_action"]').value = initial.mechanism_of_action;
+
+        const doiEl = card.querySelector('[data-field="doi"]');
+        const pmidEl = card.querySelector('[data-field="pmid"]');
+        const refEl = card.querySelector('[data-field="reference"]');
+        const statusEl = card.querySelector(".act-ref-status");
+        const useMainChk = card.querySelector(".use-main-ref-chk");
+
+        if (initial.doi || initial.pmid || initial.reference) {
+            useMainChk.checked = false;
+            doiEl.value = initial.doi || "";
+            pmidEl.value = initial.pmid || "";
+            refEl.value = initial.reference || "";
+        } else {
+            syncCardFromMain(card);
+        }
+
+        useMainChk.addEventListener("change", () => {
+            if (useMainChk.checked) syncCardFromMain(card);
+        });
+
+        [doiEl, pmidEl, refEl].forEach((inp) => {
+            inp.addEventListener("input", () => {
+                if (inp.value.trim() !== mainValueFor(inp.dataset.field)) {
+                    useMainChk.checked = false;
+                }
+            });
+        });
+
+        if (window.SampleRefLookup) {
+            window.SampleRefLookup.bindPair({
+                doiInput: doiEl,
+                pmidInput: pmidEl,
+                refInput: refEl,
+                statusEl: statusEl,
+            });
+        }
+
+        card.querySelector(".remove-activity-btn").addEventListener("click", () => {
+            card.remove();
+            refreshCardNumbers();
+        });
+
+        return card;
+    }
+
+    function mainValueFor(field) {
+        if (field === "doi") return mainDoi.value.trim();
+        if (field === "pmid") return mainPmid.value.trim();
+        if (field === "reference") return mainRef.value.trim();
+        return "";
+    }
+
+    function syncCardFromMain(card) {
+        const chk = card.querySelector(".use-main-ref-chk");
+        if (!chk || !chk.checked) return;
+        card.querySelector('[data-field="doi"]').value = mainDoi.value.trim();
+        card.querySelector('[data-field="pmid"]').value = mainPmid.value.trim();
+        card.querySelector('[data-field="reference"]').value = mainRef.value.trim();
+    }
+
+    function syncAllCardsFromMain() {
+        activitiesContainer.querySelectorAll(".activity-card").forEach(syncCardFromMain);
+    }
+
+    function refreshCardNumbers() {
+        const cards = [...activitiesContainer.querySelectorAll(".activity-card")];
+        const isActMode = currentMode() === "new_activity";
+        cards.forEach((card, idx) => {
+            card.querySelector(".activity-row-title").textContent = `Activity #${idx + 1}`;
+            const rmBtn = card.querySelector(".remove-activity-btn");
+            rmBtn.classList.toggle("d-none", isActMode && cards.length <= 1);
+            const targetInp = card.querySelector('[data-field="target_organism"]');
+            const star = card.querySelector(".act-target-star");
+            targetInp.required = isActMode;
+            star.classList.toggle("d-none", !isActMode);
+        });
+    }
+
+    function collectActivities() {
+        const rows = [];
+        activitiesContainer.querySelectorAll(".activity-card").forEach((card) => {
+            const get = (f) => (card.querySelector(`[data-field="${f}"]`).value || "").trim();
+            const item = {
+                activity_group: get("activity_group"),
+                target_organism: get("target_organism"),
+                activity_type: get("activity_type"),
+                value: get("value"),
+                unit: get("unit"),
+                mechanism_of_action: get("mechanism_of_action"),
+                doi: get("doi"),
+                pmid: get("pmid"),
+                reference: get("reference"),
+            };
+            const hasMeasure = item.activity_group || item.target_organism || item.activity_type || item.value || item.unit || item.mechanism_of_action;
+            if (hasMeasure) {
+                rows.push(item);
+            }
+        });
+        return rows;
+    }
+
+    function syncLegacyMirrors(rows) {
+        const first = rows[0] || {};
+        document.getElementById("legacyActGroup").value = first.activity_group || "";
+        document.getElementById("legacyTargetOrg").value = first.target_organism || "";
+        document.getElementById("legacyMetric").value = first.activity_type || "";
+        document.getElementById("legacyValue").value = first.value || "";
+        document.getElementById("legacyUnit").value = first.unit || "";
+        document.getElementById("legacyMoa").value = first.mechanism_of_action || "";
+        hiddenActs.value = JSON.stringify(rows);
+    }
+
+    if (window.SampleRefLookup) {
+        window.SampleRefLookup.bindPair({
+            doiInput: mainDoi,
+            pmidInput: mainPmid,
+            refInput: mainRef,
+            statusEl: mainStatus,
+            lookupBtn: mainLookupBtn,
+            onChange: syncAllCardsFromMain,
+        });
+    }
+    [mainDoi, mainPmid, mainRef].forEach((el) => {
+        el.addEventListener("input", syncAllCardsFromMain);
+        el.addEventListener("change", syncAllCardsFromMain);
+    });
+
+    activitiesContainer.appendChild(createActivityCard());
+    addActivityBtn.addEventListener("click", () => {
+        activitiesContainer.appendChild(createActivityCard());
+        refreshCardNumbers();
+    });
+
+    function syncType() {
+        const mode = currentMode();
+        hiddenType.value = mode;
+        const isPdf = mode === "upload_pdf";
+        const isAct = mode === "new_activity";
+        const isPep = mode === "new_peptide";
+
+        pdfBlock.classList.toggle("d-none", !isPdf);
+        newPepBlock.classList.toggle("d-none", !isPep);
+        existPepBlock.classList.toggle("d-none", !isAct);
+        actBlock.classList.toggle("d-none", isPdf);
+
+        pdfInput.required = isPdf;
+        seqEl.required = isPep;
+        entryEl.required = isAct;
+
+        formEl.action = isPdf ? "/submit/pdf" : "/submit";
+        submitBtn.textContent = isPdf ? "Upload PDF & Start Extraction Job" : "Submit for Admin Review";
+        refreshCardNumbers();
+    }
+
+    document.querySelectorAll('input[name="mode_selector"]').forEach((r) => {
+        r.addEventListener("change", syncType);
+    });
+    syncType();
+
+    formEl.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        feedbackEl.className = "alert d-none py-2 small mb-3";
+
+        const isPdf = currentMode() === "upload_pdf";
+        if (!isPdf) {
+            const rows = collectActivities();
+            syncLegacyMirrors(rows);
+        }
+
+        const fd = new FormData(formEl);
+        const turnstileToken = String(fd.get("cf-turnstile-response") || "").trim();
+        if (hasTurnstile && !turnstileToken) {
+            feedbackEl.className = "alert alert-danger py-2 small mb-3";
+            feedbackEl.textContent = "Please complete the Cloudflare Turnstile verification before submitting.";
+            return;
+        }
+
+        submitBtn.disabled = true;
+        submitBtn.textContent = isPdf ? "Uploading PDF..." : "Submitting...";
+        try {
+            const resp = await fetch(isPdf ? "/submit/pdf" : "/submit", {
+                method: "POST",
+                headers: {
+                    "Accept": "application/json",
+                    "X-Requested-With": "fetch",
+                },
+                body: isPdf ? fd : new URLSearchParams(fd),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || "Submission failed.");
+
+            if (isPdf && data.status_url) {
+                window.location.href = data.status_url;
+                return;
+            }
+
+            feedbackEl.className = "alert alert-success py-2 small mb-3";
+            feedbackEl.textContent = data.message || "Submission queued for administrator review.";
+            formEl.reset();
+            activitiesContainer.innerHTML = "";
+            activitiesContainer.appendChild(createActivityCard());
+            syncType();
+            if (hasTurnstile && window.turnstile && typeof window.turnstile.reset === "function") {
+                try { window.turnstile.reset(); } catch (_) {}
+            }
+        } catch (err) {
+            feedbackEl.className = "alert alert-danger py-2 small mb-3";
+            feedbackEl.textContent = err.message || "Unexpected error while submitting.";
+            if (hasTurnstile && window.turnstile && typeof window.turnstile.reset === "function") {
+                try { window.turnstile.reset(); } catch (_) {}
+            }
+        } finally {
+            submitBtn.disabled = false;
+            syncType();
+        }
+    });
+});
+</script>
+{% endif %}
+{% endblock %}

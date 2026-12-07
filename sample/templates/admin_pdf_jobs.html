@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <div class="d-flex gap-2 flex-wrap">
+        <a href="/admin" class="btn btn-outline-secondary btn-sm">&larr; Back to Administration</a>
+        <a href="/admin/submissions" class="btn btn-outline-primary btn-sm">Manual Submissions</a>
+    </div>
+    <span class="small text-muted">Signed in as <code>{{ username }}</code></span>
+</div>
+
+<div class="card p-4 mb-4">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+        <div>
+            <h1 class="display-6 fw-bold mb-1"><span class="text-gradient">PDF Extraction Jobs</span></h1>
+            <p class="text-muted small mb-0">
+                Research PDFs uploaded by visitors and processed through text/table parsing, known-peptide search,
+                LangExtract, and LLM refinement. Approve extracted entries to publish and compute descriptors,
+                3D structures, and Pfam/family assignments.
+            </p>
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="/admin/pdf-jobs?status=pending{% if query %}&q={{ query|urlencode }}{% endif %}"
+               class="btn btn-sm {{ 'btn-primary' if status == 'pending' else 'btn-outline-secondary' }}">
+                Pending <span class="badge bg-dark ms-1">{{ counts.pending }}</span>
+            </a>
+            <a href="/admin/pdf-jobs?status=approved{% if query %}&q={{ query|urlencode }}{% endif %}"
+               class="btn btn-sm {{ 'btn-success' if status == 'approved' else 'btn-outline-secondary' }}">
+                Approved <span class="badge bg-dark ms-1">{{ counts.approved + counts.completed }}</span>
+            </a>
+            <a href="/admin/pdf-jobs?status=rejected{% if query %}&q={{ query|urlencode }}{% endif %}"
+               class="btn btn-sm {{ 'btn-danger' if status == 'rejected' else 'btn-outline-secondary' }}">
+                Declined <span class="badge bg-dark ms-1">{{ counts.rejected }}</span>
+            </a>
+            <a href="/admin/pdf-jobs?status=all{% if query %}&q={{ query|urlencode }}{% endif %}"
+               class="btn btn-sm {{ 'btn-secondary' if status == 'all' else 'btn-outline-secondary' }}">
+                All <span class="badge bg-dark ms-1">{{ counts.total }}</span>
+            </a>
+        </div>
+    </div>
+
+    <form method="get" action="/admin/pdf-jobs" class="row g-2 align-items-end mt-3">
+        <input type="hidden" name="status" value="{{ status }}">
+        <div class="col-sm-9 col-md-10">
+            <input name="q" class="form-control form-control-sm" value="{{ query }}"
+                   placeholder="Search by job ID, filename, submitter, institution, or reference...">
+        </div>
+        <div class="col-sm-3 col-md-2">
+            <button type="submit" class="btn btn-outline-primary btn-sm w-100">Filter</button>
+        </div>
+    </form>
+</div>
+
+{% if message %}<div class="alert alert-success" role="status">{{ message }}</div>{% endif %}
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+
+<div class="card p-4">
+    {% if jobs %}
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Job ID</th>
+                    <th>Pipeline</th>
+                    <th>Admin Status</th>
+                    <th>PDF &amp; Candidates</th>
+                    <th>Contributor &amp; Institution</th>
+                    <th>Submitted</th>
+                    <th class="text-end">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for j in jobs %}
+                <tr>
+                    <td class="font-monospace small fw-bold">{{ j.job_id }}</td>
+                    <td><span class="badge bg-info-subtle text-info-emphasis border">{{ j.pipeline_status }}</span></td>
+                    <td>
+                        {% if j.admin_status == 'pending' %}
+                        <span class="badge bg-warning text-dark">pending</span>
+                        {% elif j.admin_status in ('approved', 'enriching', 'completed') %}
+                        <span class="badge bg-success">{{ j.admin_status }}</span>
+                        {% else %}
+                        <span class="badge bg-danger">{{ j.admin_status }}</span>
+                        {% endif %}
+                    </td>
+                    <td style="max-width: 300px;">
+                        <div class="small fw-semibold text-truncate" title="{{ j.filename }}">{{ j.filename }}</div>
+                        <div class="small text-muted">{{ j.extracted|length }} peptide candidate(s)</div>
+                    </td>
+                    <td class="small">
+                        <div class="fw-semibold">{{ j.submitter_name }}</div>
+                        <div class="text-muted">{{ j.submitter_institution }}</div>
+                    </td>
+                    <td class="small text-muted text-nowrap">{{ j.created_at[:16]|replace('T', ' ') }}</td>
+                    <td class="text-end">
+                        <a href="/admin/pdf-jobs/{{ j.job_id }}" class="btn btn-gradient btn-sm">Review</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="text-center py-5 text-muted">
+        <p class="mb-0">No PDF submission jobs match this filter.</p>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

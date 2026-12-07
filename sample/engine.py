@@ -231,7 +231,42 @@ def create_table(model: Any, engine: Optional[Any] = None) -> None:
     :param engine: Engine to build in; the default writable one when omitted.
     :returns: ``None``.
     """
-    model.__table__.create(bind=engine or get_engine(read_only=False), checkfirst=True)
+    bind = engine or get_engine(read_only=False)
+    model.__table__.create(bind=bind, checkfirst=True)
+    _add_missing_columns(model, bind)
+
+
+def _add_missing_columns(model: Any, bind: Any) -> None:
+    """
+    Adds columns the model declares that an existing table does not have.
+
+    ``CREATE TABLE IF NOT EXISTS`` leaves an existing table untouched, so a column added to a
+    long-lived model -- ``admins`` gained ``full_name`` and ``email`` for curation attribution --
+    would never appear in a database created before it. Rather than require a migration tool for
+    one nullable column, the gap is closed here, which is safe because every such column is
+    nullable by construction: SQLite can only ``ADD COLUMN`` without a default when the column
+    accepts NULL.
+
+    :param model: The declarative class whose table to reconcile.
+    :param bind: Engine to inspect and alter.
+    """
+    from sqlalchemy import inspect, text
+
+    table = model.__table__.name
+    try:
+        existing = {c["name"] for c in inspect(bind).get_columns(table)}
+    except Exception:
+        return
+    for column in model.__table__.columns:
+        if column.name in existing or not column.nullable:
+            continue
+        ddl = column.type.compile(dialect=bind.dialect)
+        try:
+            with bind.begin() as connection:
+                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {column.name} {ddl}"))
+            logger.info("Added column %s.%s", table, column.name)
+        except Exception as error:
+            logger.debug("Could not add %s.%s: %s", table, column.name, error)
 
 
 def session_scope(engine: Optional[Any] = None, read_only: bool = False) -> Any:

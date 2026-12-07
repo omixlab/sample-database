@@ -108,9 +108,10 @@ def extract_tables_from_pdf(pdf_path: str) -> List[Dict[str, Any]]:
                                 # tell "unknown" from "micromolar", but cannot tell a wrong unit
                                 # from a right one.
                                 from sample.docling_tables import unit_from_header
+                                target_clean = re.sub(r"\s*\([^)]*\)", "", h).strip()
                                 activity = {
                                     "activity_group": act_grp,
-                                    "target_organism": h.strip().title(),
+                                    "target_organism": target_clean,
                                     "activity_type": metric_type,
                                     "value_raw": cell_val,
                                     "operator": op,

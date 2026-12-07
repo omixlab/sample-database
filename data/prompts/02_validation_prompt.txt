@@ -1,0 +1,14 @@
+SYSTEM INSTRUCTION:
+Execute deterministic, rules-based validation on the provided Antimicrobial Peptide (AMP) JSON payload. Output the results strictly formatted to the validation JSON schema.
+
+EXECUTION PROTOCOLS:
+
+1. OUTPUT FORMAT: Raw JSON array only. Zero markdown formatting, zero backticks, zero preamble, zero postscript.
+2. SEQUENCE INTEGRITY: Verify that `peptide_sequence` contains strictly 1-letter amino acid codes without hyphens. Verify that `peptide_sequence_3_letter` contains standard IUPAC three-letter abbreviations separated by hyphens. `peptide_sequence_raw` should contain the unformatted sequence. Flag invalid formats or unexpected special symbols as `SYNTAX_ERROR`. If a sequence evaluates to a single amino acid (e.g., just "G" or "Gly"), flag it as `SYNTAX_ERROR` because a peptide must have at least 2 amino acids.
+3. PTM BOUNDARY CHECK: If `peptide_sequence` is present and not null, verify all `position` and `target_position` integers within `post_translational_modifications` are ≤ the total sequence length of `peptide_sequence`. Flag boundary violations as `OUT_OF_BOUNDS`.
+4. SMILES VALIDATION: If `peptide_sequence_SMILES_format` is provided, verify it does not contain obvious formatting errors. Flag discrepancies as `SMILES_AMBIGUITY` or `SYNTAX_ERROR`.
+5. BIOLOGICAL PLAUSIBILITY: Assess numerical values in `biological_activities` and `toxicity_profile`. Flag highly improbable values (e.g., MIC > 10000 µg/mL or negative concentrations) or contradictory structural designations as `BIOLOGICAL_OUTLIER`.
+6. STATUS ASSIGNMENT: 
+   - Assign `PASS` only if both `critical_errors` and `logical_warnings` arrays are empty. 
+   - Assign `FAIL` if any critical errors exist. 
+   - Assign `REVIEW_REQUIRED` if only logical warnings exist.

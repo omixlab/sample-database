@@ -158,6 +158,18 @@ def _build_activity(*, activity_type: Any, value: Any, unit: Any, organism: str 
     if parsed is None:
         return None
 
+    # A numeric ``value`` carries no operator, but ``raw_value`` may, and DBAASP supplies BOTH:
+    # value=512.0 alongside raw_value=">512". ``float(value)`` then succeeds, so the raw_value
+    # branch above -- guarded on ``parsed is None`` -- never runs and the censoring is lost. That
+    # silently turned 34,598 DBAASP bounds into point estimates: ">512 ug/mL", meaning the peptide
+    # was inactive at the highest concentration tested, became "512 ug/mL", meaning it was
+    # measured there. Harmless to a classification label whose threshold the bound already
+    # exceeds, and fatal to a regression target, which would fit "inactive" as a potency value.
+    if not operator and raw_value:
+        raw_operator, _, _ = parse_activity_value_fast(str(raw_value))
+        if raw_operator:
+            operator = raw_operator
+
     # Magnitude conversions the contract expects to have happened already, plus the equivalences
     # that only show up in these sources: DRAMP reports molar concentrations as "umol/L" and DBAASP
     # as "uM", which are the same quantity written two ways. Left alone they split one column into

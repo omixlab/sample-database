@@ -356,6 +356,30 @@ sample.install\_models module
    :show-inheritance:
    :undoc-members:
 
+sample.issues module
+--------------------
+
+.. automodule:: sample.issues
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+sample.knn\_predictor module
+----------------------------
+
+.. automodule:: sample.knn_predictor
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+sample.knn\_validation module
+-----------------------------
+
+.. automodule:: sample.knn_validation
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 sample.langextract_records module
 ---------------------------------
 
@@ -476,10 +500,26 @@ sample.pdf module
    :show-inheritance:
    :undoc-members:
 
+sample.pdf\_submissions module
+------------------------------
+
+.. automodule:: sample.pdf_submissions
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 sample.pdf\_tables module
 -------------------------
 
 .. automodule:: sample.pdf_tables
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+sample.peptide\_annotation module
+---------------------------------
+
+.. automodule:: sample.peptide_annotation
    :members:
    :show-inheritance:
    :undoc-members:
@@ -620,6 +660,14 @@ sample.structure\_analysis module
    :show-inheritance:
    :undoc-members:
 
+sample.submissions module
+-------------------------
+
+.. automodule:: sample.submissions
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 sample.synergy module
 ---------------------
 
@@ -636,10 +684,26 @@ sample.synonyms module
    :show-inheritance:
    :undoc-members:
 
+sample.umap\_explorer module
+----------------------------
+
+.. automodule:: sample.umap_explorer
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 sample.tasks module
 -------------------
 
 .. automodule:: sample.tasks
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+sample.users module
+-------------------
+
+.. automodule:: sample.users
    :members:
    :show-inheritance:
    :undoc-members:
@@ -672,6 +736,14 @@ sample.zenodo\_dump module
 --------------------------
 
 .. automodule:: sample.zenodo_dump
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+sample.zenodo\_index module
+---------------------------
+
+.. automodule:: sample.zenodo_index
    :members:
    :show-inheritance:
    :undoc-members:

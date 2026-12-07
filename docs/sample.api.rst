@@ -4,6 +4,14 @@ sample.api package
 Submodules
 ----------
 
+sample.api.admin module
+-----------------------
+
+.. automodule:: sample.api.admin
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 sample.api.app module
 ---------------------
 
@@ -16,6 +24,14 @@ sample.api.common module
 ------------------------
 
 .. automodule:: sample.api.common
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+sample.api.curation\_app module
+-------------------------------
+
+.. automodule:: sample.api.curation_app
    :members:
    :show-inheritance:
    :undoc-members:

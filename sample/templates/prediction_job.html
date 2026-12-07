@@ -75,7 +75,9 @@
             <thead>
                 <tr>
                     <th>#</th><th>Peptide</th><th>Sequence</th>
-                    <th class="text-end">Probability</th><th>Prediction</th><th>Domain</th>
+                    <th class="text-end">{% if model and model.learning_task == 'regression' %}Predicted Raw Value{% else %}Probability{% endif %}</th>
+                    <th>{% if model and model.learning_task == 'regression' %}Potency (&minus;log<sub>10</sub>[M]){% else %}Prediction{% endif %}</th>
+                    <th>Domain</th>
                 </tr>
             </thead>
             <tbody id="results-body">
@@ -86,7 +88,17 @@
                     <td class="font-monospace small text-break">{{ r.sequence }}</td>
                     <td class="text-end fw-bold">
                         {% if r.error %}<span class="text-danger small">—</span>
-                        {% elif r.probability is not none %}{{ "%.3f"|format(r.probability) }}
+                        {% elif r.probability is not none %}
+                            {{ "%.3f"|format(r.probability) }}
+                            {% if r.details and r.details.get('lcb95') is not none %}
+                            <div class="small fw-normal text-muted">95% LCB: {{ "%.3f"|format(r.details.lcb95) }}</div>
+                            {% endif %}
+                        {% elif r.details and r.details.get('predicted_uM') is not none %}
+                            <span class="font-monospace">{{ "%.3g"|format(r.details.predicted_uM) }} &mu;M</span>
+                            {% if r.details.get('pi90_uM_low') is not none and r.details.get('pi90_uM_high') is not none %}
+                            <div class="small fw-normal text-muted">90% PI: [{{ "%.3g"|format(r.details.pi90_uM_low) }}, {{ "%.3g"|format(r.details.pi90_uM_high) }}] &mu;M</div>
+                            {% endif %}
+                        {% elif r.value is not none and model and model.unit %}<span class="font-monospace">{{ "%.3g"|format(10 ** (-r.value)) }} {{ model.unit }}</span>
                         {% elif r.value is not none %}{{ "%.3f"|format(r.value) }}
                         {% else %}—{% endif %}
                     </td>
@@ -94,15 +106,51 @@
                         {% if r.error %}<span class="badge bg-danger-subtle text-danger">{{ r.error }}</span>
                         {% elif r.predicted_label == 'active' %}<span class="badge bg-success">Active</span>
                         {% elif r.predicted_label == 'inactive' %}<span class="badge bg-secondary">Inactive</span>
+                        {% elif r.predicted_label == 'abstained' %}
+                            <span class="badge bg-warning text-dark">Abstained</span>
+                            {% if r.details and r.details.get('abstained_reason') %}
+                            <div class="small text-muted mt-1">{{ r.details.abstained_reason }}</div>
+                            {% endif %}
+                        {% elif r.value is not none and model and model.get('engine') == 'esm2_knn' %}
+                            <span class="font-monospace fw-bold">{{ "%.2f"|format(r.value) }}</span>
+                            {% if r.details and r.details.get('pi90_potency_low') is not none %}
+                            <div class="small text-muted">[{{ "%.2f"|format(r.details.pi90_potency_low) }}, {{ "%.2f"|format(r.details.pi90_potency_high) }}] (&sigma;={{ "%.2f"|format(r.details.uncertainty_sigma) }})</div>
+                            {% endif %}
+                        {% elif r.value is not none and model and model.unit == 'uM' %}<span class="font-monospace small">{{ "%.2f"|format(6.0 + r.value) }}</span>
+                        {% elif r.value is not none and model and model.unit == 'nM' %}<span class="font-monospace small">{{ "%.2f"|format(9.0 + r.value) }}</span>
+                        {% elif r.value is not none %}<span class="font-monospace small">{{ "%.3f"|format(r.value) }} ({{ model.target_scale if model else 'log10' }})</span>
+                        {% elif model and model.get('engine') == 'esm2_knn' and model.learning_task == 'regression' %}
+                            <span class="badge bg-warning text-dark">Abstained</span>
+                            {% if r.details and r.details.get('abstained_reason') %}
+                            <div class="small text-muted mt-1">{{ r.details.abstained_reason }}</div>
+                            {% endif %}
                         {% else %}<span class="text-muted small">value</span>{% endif %}
                     </td>
                     <td>
                         {% if r.error %}<span class="text-muted small">—</span>
                         {% elif r.in_domain == false %}
-                        <span class="badge bg-warning text-dark" title="This peptide's features lie outside the model's training distribution (standardized k-NN distance). The prediction above is still the model's real output, but it has not been shown to generalize this far from what the model was trained on.">⚠ Outside domain</span>
+                        <span class="badge bg-warning text-dark" title="This peptide's features lie outside the model's training distribution or calibrated support thresholds.">⚠ Outside domain</span>
                         {% elif r.in_domain == true %}
                         <span class="badge bg-success-subtle text-success-emphasis">In domain</span>
                         {% else %}<span class="text-muted small">—</span>{% endif %}
+                        {% if r.details and r.details.get('max_similarity') is not none %}
+                        <div class="small text-muted mt-1">
+                            max sim={{ "%.3f"|format(r.details.max_similarity) }}{% if r.details.get('mean_similarity') %}, mean={{ "%.3f"|format(r.details.mean_similarity) }}{% endif %}{% if r.details.get('n_eff_neighbors') %}, N<sub>eff</sub>={{ r.details.n_eff_neighbors }}{% endif %}
+                        </div>
+                        {% endif %}
+                        {% if r.details and r.details.get('similar_entries') %}
+                        <details class="mt-1">
+                            <summary class="small text-primary" style="cursor: pointer;">Top neighbors ({{ r.details.similar_entries|length }})</summary>
+                            <ul class="list-unstyled small mb-0 mt-1">
+                                {% for n in r.details.similar_entries %}
+                                <li>
+                                    <a href="/search/peptide/{{ n.entry_id }}" class="font-monospace text-decoration-none">{{ n.entry_id }}</a>
+                                    ({{ "%.3f"|format(n.similarity) }})
+                                </li>
+                                {% endfor %}
+                            </ul>
+                        </details>
+                        {% endif %}
                     </td>
                 </tr>
                 {% endfor %}

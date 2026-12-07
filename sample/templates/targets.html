@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12">
+        <h1 class="h2 fw-bold mb-2">Biological <span class="text-gradient">Targets</span></h1>
+        <p class="text-muted mb-0">
+            Every organism and cell line the curated peptides were measured against. Named
+            strains are counted under the organism they belong to, so <em>Escherichia coli</em>
+            covers its ATCC and clinical isolates rather than competing with them for a place in
+            this list. Open one to see its peptides ranked by activity, and how that activity
+            tracks their physicochemical descriptors.
+        </p>
+    </div>
+</div>
+
+<div class="card p-4 mb-4">
+    <form method="get" action="/targets" class="row g-3 align-items-end">
+        <div class="col-md-5">
+            <label class="form-label small text-muted mb-1">Find a target</label>
+            {# Binomial names and full cell-line names, because that is how the activity table
+               stores them. #}
+            <input type="text" name="q" class="form-control" value="{{ query }}"
+                   placeholder="e.g. Mycobacterium tuberculosis, Candida albicans, HeLa">
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small text-muted mb-1">Order by</label>
+            <select name="sort" class="form-select">
+                <option value="activities" {% if sort == 'activities' %}selected{% endif %}>Most measurements</option>
+                <option value="peptides" {% if sort == 'peptides' %}selected{% endif %}>Most peptides</option>
+                <option value="name" {% if sort == 'name' %}selected{% endif %}>Name</option>
+            </select>
+        </div>
+        <div class="col-md-2">
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" value="1" id="excludeAnomaliesIndex"
+                       name="exclude_anomalies" {% if exclude_anomalies %}checked{% endif %}>
+                <label class="form-check-label small" for="excludeAnomaliesIndex"
+                       title="Hide sequences flagged as Isolation Forest anomalies">
+                    Exclude anomalies
+                </label>
+            </div>
+        </div>
+        <div class="col-md-2">
+            <button type="submit" class="btn btn-gradient w-100">Search</button>
+        </div>
+    </form>
+</div>
+
+<div class="card p-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+        <h2 class="h5 fw-bold mb-0">
+            {{ "{:,}".format(total) }} target{{ "" if total == 1 else "s" }}
+            {% if query %}<span class="text-muted fw-normal">matching &ldquo;{{ query }}&rdquo;</span>{% endif %}
+        </h2>
+        {% if total > 0 %}
+        <p class="small text-muted mb-0">
+            Showing {{ "{:,}".format((page - 1) * per_page + 1) }}&ndash;{{ "{:,}".format([page * per_page, total]|min) }}
+        </p>
+        {% endif %}
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>Target</th>
+                    <th class="text-end">Peptides</th>
+                    <th class="text-end">Measurements</th>
+                    <th class="text-end">Strains</th>
+                    <th>NCBI taxon</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in targets %}
+                {% set detail_suffix = '&exclude_anomalies=1' if exclude_anomalies else '' %}
+                <tr>
+                    <td>
+                        <a href="/targets/detail?target={{ row.target|urlencode }}{{ detail_suffix }}" class="fw-semibold text-decoration-none">{{ row.target }}</a>
+                    </td>
+                    <td class="text-end">{{ "{:,}".format(row.n_peptides) }}</td>
+                    <td class="text-end">{{ "{:,}".format(row.n_activities) }}</td>
+                    <td class="text-end small {% if row.n_names == 1 %}text-muted{% endif %}">
+                        {{ "{:,}".format(row.n_names) }}
+                    </td>
+                    <td>
+                        {% if row.taxid %}
+                        <a href="https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id={{ row.taxid }}"
+                           target="_blank" rel="noopener" class="font-monospace small text-decoration-none">{{ row.taxid }}</a>
+                        {% else %}
+                        <span class="text-muted small">&mdash;</span>
+                        {% endif %}
+                    </td>
+                    <td class="text-end text-nowrap">
+                        {% set t_models = models_by_target.get(row.target|lower, []) if models_by_target is defined else [] %}
+                        {% if t_models %}
+                        {% set best_m = t_models[0] %}
+                        <a href="/targets/models?model_id={{ best_m.model_id|urlencode }}"
+                           class="btn btn-sm btn-gradient me-1"
+                           title="Open organism-specific XGBoost regression model ({{ best_m.metric_name or best_m.assay_type }} in {{ best_m.unit }}, holdout R² = {{ '%.2f'|format((best_m.metrics.holdout.r2) if (best_m.metrics and best_m.metrics.holdout and best_m.metrics.holdout.r2 is not none) else 0) }})">
+                            Predict{% if t_models|length > 1 %} ({{ t_models|length }}){% endif %}
+                        </a>
+                        {% endif %}
+                        <a href="/targets/detail?target={{ row.target|urlencode }}{{ detail_suffix }}" class="btn btn-sm btn-outline-primary">Explore</a>
+                    </td>
+                </tr>
+                {% endfor %}
+                {% if not targets %}
+                <tr><td colspan="6" class="text-center py-4 text-muted">No target matches that name.</td></tr>
+                {% endif %}
+            </tbody>
+        </table>
+    </div>
+
+    {% if pages > 1 %}
+    {% set window_start = [1, page - 2]|max %}
+    {% set window_end = [pages, page + 2]|min %}
+    <nav aria-label="Targets" class="mt-3">
+        <ul class="pagination pagination-sm justify-content-center mb-0 flex-wrap">
+            <li class="page-item {% if page == 1 %}disabled{% endif %}">
+                <a class="page-link" href="/targets?{{ query_string }}&page=1">First</a>
+            </li>
+            <li class="page-item {% if page == 1 %}disabled{% endif %}">
+                <a class="page-link" href="/targets?{{ query_string }}&page={{ page - 1 }}">Previous</a>
+            </li>
+            {% if window_start > 1 %}<li class="page-item disabled"><span class="page-link">&hellip;</span></li>{% endif %}
+            {% for p in range(window_start, window_end + 1) %}
+            <li class="page-item {% if p == page %}active{% endif %}">
+                <a class="page-link" href="/targets?{{ query_string }}&page={{ p }}">{{ p }}</a>
+            </li>
+            {% endfor %}
+            {% if window_end < pages %}<li class="page-item disabled"><span class="page-link">&hellip;</span></li>{% endif %}
+            <li class="page-item {% if page == pages %}disabled{% endif %}">
+                <a class="page-link" href="/targets?{{ query_string }}&page={{ page + 1 }}">Next</a>
+            </li>
+            <li class="page-item {% if page == pages %}disabled{% endif %}">
+                <a class="page-link" href="/targets?{{ query_string }}&page={{ pages }}">Last</a>
+            </li>
+        </ul>
+        <p class="text-center text-muted small mt-2 mb-0">Page {{ "{:,}".format(page) }} of {{ "{:,}".format(pages) }}</p>
+    </nav>
+    {% endif %}
+</div>
+{% endblock %}

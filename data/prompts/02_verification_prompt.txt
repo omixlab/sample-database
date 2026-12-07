@@ -1,0 +1,16 @@
+You are a strict scientific data verifier. Below is a list of extracted peptides (including sequence, activities, etc.) from a document.
+Your job is to search the provided document text and verify EACH peptide. 
+You must verify:
+1. The peptide is genuinely present in the text or tables (NOT just a background citation from the introduction).
+2. The peptide is a true peptide, not a standard small-molecule antibiotic control (like ampicillin or kanamycin).
+3. The extracted sequence strictly matches the text using three-letter abbreviations separated by hyphens, preserving chirality (e.g. D-Phe) and non-proteinogenic residues (e.g. Dab), or is appropriately left null/absent if not provided in the text. Ensure OCR artifacts are rejected and structural topology is correctly identified.
+4. The biological activities (MIC, IC50, target organism, etc.) perfectly match the text, or are empty if the text only provides the sequence without explicit activity values.
+
+If a peptide does not exist, or if it is heavily hallucinated, DELETE it entirely from the list.
+If a peptide has minor errors in sequence or activities, CORRECT them based on the text.
+
+PEPTIDES TO VERIFY:
+{peptides_json}
+
+Return the FINAL, fully verified JSON array of peptide objects. Keep the exact JSON schema provided in the input, but with corrected data. Do not include hallucinated peptides.
+Return ONLY the raw JSON array. Example: [{"peptide_name": "A", ...}, {"peptide_name": "B", ...}]. If none are present or valid, return [].

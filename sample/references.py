@@ -114,6 +114,70 @@ def extract_pmid(text: Any) -> Optional[str]:
     return pmid if pmid != "0" else None
 
 
+_EXPLICIT_PMID_PATTERN = re.compile(
+    r"(?:\bPMID\s*[:#]?\s*|pubmed\.ncbi\.nlm\.nih\.gov/|/pubmed/)(\d{1,9})\b",
+    re.IGNORECASE,
+)
+
+
+def extract_pmid_strict(text: Any) -> Optional[str]:
+    """
+    Extracts a PubMed ID only when it is unambiguous: either a bare numeric string,
+    a PubMed URL, or an explicit ``PMID: <digits>`` token. Unlike :func:`extract_pmid`,
+    this never mistakes digits inside a DOI or publication year for a PMID.
+    """
+    if _is_null(text):
+        return None
+    raw = str(text).strip()
+    if re.fullmatch(r"\d{1,9}", raw):
+        pmid = raw.lstrip("0") or "0"
+        return pmid if pmid != "0" else None
+    match = _EXPLICIT_PMID_PATTERN.search(raw)
+    if not match:
+        return None
+    pmid = match.group(1).lstrip("0") or "0"
+    return pmid if pmid != "0" else None
+
+
+def extract_reference_identifiers(
+    text: Any = None,
+    *,
+    doi: Any = None,
+    pmid: Any = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Extracts ``(doi, pmid)`` from explicit fields and/or free-text reference string.
+    DOIs are stripped before scanning free text for a PMID so DOI digits never collide.
+    """
+    clean_doi = extract_doi(doi) or extract_doi(text)
+    stripped_text = str(text or "")
+    if stripped_text:
+        stripped_text = DOI_PATTERN.sub(" ", stripped_text)
+    clean_pmid = extract_pmid_strict(pmid) or extract_pmid_strict(stripped_text)
+    return clean_doi, clean_pmid
+
+
+def format_reference_string(
+    reference: Optional[str] = None,
+    doi: Optional[str] = None,
+    pmid: Optional[str] = None,
+) -> str:
+    """
+    Combines a free-text reference with normalized DOI and PMID tags without duplicating
+    identifiers already present in ``reference``.
+    """
+    base = (reference or "").strip()
+    clean_doi = extract_doi(doi)
+    clean_pmid = extract_pmid_strict(pmid)
+
+    parts: List[str] = [base] if base else []
+    if clean_doi and clean_doi not in base.lower():
+        parts.append(f"DOI: {clean_doi}")
+    if clean_pmid and not re.search(rf"\b{re.escape(clean_pmid)}\b", base):
+        parts.append(f"PMID: {clean_pmid}")
+    return " | ".join(parts) if parts else ""
+
+
 @dataclass
 class Reference:
     """

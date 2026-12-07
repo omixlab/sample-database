@@ -1,0 +1,408 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card p-4 mb-4">
+    <h1 class="display-6 fw-bold mb-2"><span class="text-gradient">ADMET &amp; Proteolytic Stability</span></h1>
+    <p class="text-muted mb-0">
+        Powered by <strong>Cleaver v3.0</strong> (<code>sample-cleaver</code>) &mdash; an OECD QSAR-compliant
+        machine-learning platform predicting <strong>peptide proteolytic half-life (<em>t</em><sub>1/2</sub>)</strong>
+        across physiological media, <strong>bond-resolved ExPASy PeptideCutter (38 rules) &amp; MEROPS protease
+        cleavage</strong>, <strong>comprehensive peptide ADMET descriptors</strong>, <strong>explicit OECD
+        Applicability Domain</strong>, and <strong>rational stabilization strategies</strong>.
+    </p>
+</div>
+
+<!-- Run Locally / CLI Tool Card (matching sample-amp-pred layout) -->
+<div class="card p-4 mb-4">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-2">
+        <div>
+            <div class="d-flex align-items-center gap-2 mb-1">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" class="text-primary" viewBox="0 0 16 16">
+                    <path d="M6 9a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 0 1h-3A.5.5 0 0 1 6 9zM3.854 4.146a.5.5 0 0 1 0 .708L1.707 7l2.147 2.146a.5.5 0 0 1-.708.708l-2.5-2.5a.5.5 0 0 1 0-.708l2.5-2.5a.5.5 0 0 1 .708 0zm8.292 0a.5.5 0 0 0 0 .708L14.293 7l-2.147 2.146a.5.5 0 0 0 .708.708l2.5-2.5a.5.5 0 0 0 0-.708l-2.5-2.5a.5.5 0 0 0-.708 0z"/>
+                </svg>
+                <h2 class="h5 fw-bold mb-0">Run Locally with the sample-cleaver CLI Tool</h2>
+            </div>
+            <p class="text-muted small mb-0">
+                Install <strong>sample-cleaver</strong> locally for offline batch half-life prediction, 3D PDB SASA-weighted
+                MEROPS cleavage mapping, SHAP attributions, and publication-ready 300 DPI diagrams via
+                <a href="https://github.com/omixlab/sample-cleaver" target="_blank" rel="noopener noreferrer" class="fw-semibold text-decoration-none">omixlab/sample-cleaver ↗</a>.
+            </p>
+        </div>
+        <div>
+            <a href="https://github.com/omixlab/sample-cleaver" target="_blank" rel="noopener noreferrer" class="btn btn-outline-primary btn-sm px-3 d-inline-flex align-items-center gap-2 shadow-sm">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
+                    <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
+                </svg>
+                <span>GitHub Repository</span>
+                <span>↗</span>
+            </a>
+        </div>
+    </div>
+
+    <!-- Terminal Window Snippet (exact sample-amp-pred aesthetic) -->
+    <div class="terminal-window rounded border border-secondary-subtle overflow-hidden mt-3 shadow-sm" style="background-color: #0b0f19; max-width: 860px;">
+        <div class="terminal-header d-flex align-items-center justify-content-between px-3 py-2 border-bottom border-secondary border-opacity-25" style="background-color: rgba(30, 41, 59, 0.65);">
+            <div class="d-flex align-items-center gap-1">
+                <span class="rounded-circle d-inline-block" style="width: 11px; height: 11px; background-color: #ef4444;"></span>
+                <span class="rounded-circle d-inline-block" style="width: 11px; height: 11px; background-color: #eab308;"></span>
+                <span class="rounded-circle d-inline-block" style="width: 11px; height: 11px; background-color: #22c55e;"></span>
+                <span class="small text-muted ms-2 font-monospace" style="font-size: 0.78rem;">bash &mdash; pip install sample-cleaver</span>
+            </div>
+        </div>
+        <div class="terminal-body p-3 font-monospace" style="color: #f8fafc; font-size: 0.85rem; line-height: 1.65;">
+            <div class="d-flex flex-wrap align-items-center justify-content-between p-1 rounded copy-cmd-row" style="cursor: pointer;" data-cmd="pip install git+https://github.com/omixlab/sample-cleaver" title="Click to copy command">
+                <div>
+                    <span class="text-success user-select-none fw-bold me-2">$</span>
+                    <span class="user-select-all text-light">pip install git+https://github.com/omixlab/sample-cleaver</span>
+                </div>
+                <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle user-select-none copy-badge" style="font-size: 0.7rem;">click to copy</span>
+            </div>
+            <div class="d-flex flex-wrap align-items-center justify-content-between p-1 rounded mt-1 copy-cmd-row" style="cursor: pointer;" data-cmd='cleaver predict --sequence "GIGAVLKVLTTGLPALISWIKRKRQQ" --environment "Human Plasma" --outdir ./results --plot' title="Click to copy command">
+                <div>
+                    <span class="text-success user-select-none fw-bold me-2">$</span>
+                    <span class="user-select-all text-secondary">cleaver predict --sequence "GIGAVLKVLTTGLPALISWIKRKRQQ" --environment "Human Plasma" --outdir ./results --plot</span>
+                </div>
+                <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle user-select-none copy-badge" style="font-size: 0.7rem;">click to copy</span>
+            </div>
+            <div class="d-flex flex-wrap align-items-center justify-content-between p-1 rounded mt-1 copy-cmd-row" style="cursor: pointer;" data-cmd='cleaver predict --fasta peptides.fasta --environment "Human Plasma" --outdir ./batch_out' title="Click to copy command">
+                <div>
+                    <span class="text-success user-select-none fw-bold me-2">$</span>
+                    <span class="user-select-all text-secondary">cleaver predict --fasta peptides.fasta --environment "Human Plasma" --outdir ./batch_out</span>
+                </div>
+                <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle user-select-none copy-badge" style="font-size: 0.7rem;">click to copy</span>
+            </div>
+            <div class="d-flex flex-wrap align-items-center justify-content-between p-1 rounded mt-1 copy-cmd-row" style="cursor: pointer;" data-cmd='cleaver cut --sequence "GIGAVLKVLTTGLPALISWIKRKRQQ"' title="Click to copy command">
+                <div>
+                    <span class="text-success user-select-none fw-bold me-2">$</span>
+                    <span class="user-select-all text-secondary">cleaver cut --sequence "GIGAVLKVLTTGLPALISWIKRKRQQ"</span>
+                </div>
+                <span class="badge bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle user-select-none copy-badge" style="font-size: 0.7rem;">click to copy</span>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Interactive Prediction Form Card -->
+<div class="card p-4 mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h2 class="h5 fw-bold mb-0">Predict Half-Life, Proteolytic Cleavage &amp; ADMET</h2>
+        {% if cleaver_available %}
+        <span class="badge bg-success-subtle text-success-emphasis">Cleaver v3.0 SVR-RBF Live</span>
+        {% else %}
+        <span class="badge bg-warning-subtle text-warning-emphasis">ADMET-lite Fallback</span>
+        {% endif %}
+    </div>
+
+    <form id="admet-form">
+        <div class="row g-3">
+            <div class="col-md-4">
+                <label for="admet-env" class="form-label small text-muted text-uppercase fw-bold">Physiological Compartment</label>
+                <select class="form-select" id="admet-env" name="environment">
+                    {% for env in environments %}
+                    <option value="{{ env }}" {% if env == 'Human Plasma' %}selected{% endif %}>{{ env }}</option>
+                    {% endfor %}
+                </select>
+                <div class="form-text">All physiological media are scored simultaneously; the selected compartment sets the primary readout.</div>
+            </div>
+            <div class="col-md-8">
+                <label for="admet-sequences" class="form-label small text-muted text-uppercase fw-bold">Peptides (FASTA or one per line)</label>
+                <textarea class="form-control font-monospace" id="admet-sequences" name="sequences" rows="5"
+                          placeholder=">melittin&#10;GIGAVLKVLTTGLPALISWIKRKRQQ&#10;>magainin-2&#10;GIGKFLHSAKKFGKAFVGEIMNS" required>{{ prefill_sequence or '' }}</textarea>
+                <div class="form-text">Up to {{ max_peptides }} sequences per request. Standard 20 amino acids; Redis SHA-256 cached until app restart.</div>
+            </div>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+            <button type="submit" class="btn btn-gradient px-4" id="admet-submit">Run ADMET &amp; Cleavage Analysis</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="admet-example-btn">Load example peptides</button>
+            <div id="admet-spinner" class="d-none d-flex align-items-center gap-2 text-muted small ms-2">
+                <div class="spinner-border spinner-border-sm text-primary" role="status"></div>
+                <span>Running Cleaver v3.0 SVR-RBF, ExPASy/MEROPS cleavage &amp; OECD AD&hellip;</span>
+            </div>
+        </div>
+        <div id="admet-error" class="alert alert-danger mt-3 d-none small" role="alert"></div>
+    </form>
+</div>
+
+<!-- Results Container -->
+<div id="admet-results-card" class="card p-4 mb-4 d-none">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+            <h2 class="h5 fw-bold mb-0">ADMET &amp; Proteolytic Stability Results</h2>
+            <p class="small text-muted mb-0" id="admet-results-meta"></p>
+        </div>
+        <div class="btn-group btn-group-sm">
+            <button type="button" class="btn btn-outline-primary" id="admet-dl-csv">Download CSV</button>
+            <button type="button" class="btn btn-outline-secondary" id="admet-dl-json">Download JSON</button>
+        </div>
+    </div>
+
+    <div class="table-responsive mb-3">
+        <table class="table table-striped align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Peptide</th>
+                    <th>Sequence</th>
+                    <th class="text-end">Predicted <em>t</em><sub>1/2</sub></th>
+                    <th class="text-end">95% Conformal CI</th>
+                    <th>Stability Class</th>
+                    <th>OECD Applicability Domain</th>
+                    <th class="text-end">Details</th>
+                </tr>
+            </thead>
+            <tbody id="admet-results-body"></tbody>
+        </table>
+    </div>
+    <div id="admet-detail-panels"></div>
+</div>
+
+<!-- OECD QSAR Validation & 15-Model Benchmark Card (matching /models metrics card) -->
+<div class="card p-4">
+    <h2 class="h5 fw-bold mb-2">Cleaver v3.0 Leak-Free OECD QSAR Validation Summary</h2>
+    <p class="text-muted small mb-3">
+        Trained on <strong>721 curated PEPlife</strong> peptide&ndash;compartment half-life records (275 clusters at 80% identity;
+        149 physicochemical, structural, ExPASy PeptideCutter, and MEROPS cleavage descriptors) with strict homology-grouped
+        train/test isolation (574 train / 147 unseen test, zero sequence or cluster overlap). Default core:
+        <strong>SVR-RBF</strong> ranked #1 (<code>a</code>) across 15 models in 100&times; 90% external bootstraps.
+    </p>
+    <div class="table-responsive">
+        <table class="table table-striped table-sm align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Validation Protocol</th>
+                    <th class="text-end">N</th>
+                    <th class="text-end">R&sup2;</th>
+                    <th class="text-end">Lin's CCC</th>
+                    <th class="text-end">RMSE (log<sub>10</sub> s)</th>
+                    <th class="text-end">MAE (log<sub>10</sub> s)</th>
+                    <th class="text-end">Fold Error</th>
+                    <th class="text-end">Conformal PICP<sub>95</sub></th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td class="fw-semibold">External Hold-Out (All Unseen Clusters)</td>
+                    <td class="text-end">147</td>
+                    <td class="text-end fw-bold">0.9307</td>
+                    <td class="text-end fw-bold">0.9616</td>
+                    <td class="text-end fw-bold">0.7699</td>
+                    <td class="text-end">0.6113</td>
+                    <td class="text-end">4.09&times;</td>
+                    <td class="text-end fw-bold">99.3%</td>
+                </tr>
+                <tr>
+                    <td>External Hold-Out &mdash; Inside OECD AD (93.9%)</td>
+                    <td class="text-end">138</td>
+                    <td class="text-end fw-bold text-success">0.9407</td>
+                    <td class="text-end">0.9674</td>
+                    <td class="text-end">0.7145</td>
+                    <td class="text-end">0.5769</td>
+                    <td class="text-end">3.78&times;</td>
+                    <td class="text-end">&mdash;</td>
+                </tr>
+                <tr>
+                    <td>External Hold-Out &mdash; Out-of-Domain (6.1%)</td>
+                    <td class="text-end">9</td>
+                    <td class="text-end text-muted">0.4892</td>
+                    <td class="text-end text-muted">0.6501</td>
+                    <td class="text-end text-muted">1.3612</td>
+                    <td class="text-end text-muted">1.1385</td>
+                    <td class="text-end text-muted">13.76&times;</td>
+                    <td class="text-end">&mdash;</td>
+                </tr>
+                <tr>
+                    <td>Homology-Grouped Nested 5&times;5 CV (80% CD-HIT)</td>
+                    <td class="text-end">574</td>
+                    <td class="text-end">0.8695</td>
+                    <td class="text-end">0.9249</td>
+                    <td class="text-end">0.9503</td>
+                    <td class="text-end">0.6835</td>
+                    <td class="text-end">4.83&times;</td>
+                    <td class="text-end">95.8%</td>
+                </tr>
+                <tr>
+                    <td>Strict 40% Identity GroupKFold Sensitivity</td>
+                    <td class="text-end">721</td>
+                    <td class="text-end">0.9069</td>
+                    <td class="text-end">0.9479</td>
+                    <td class="text-end">0.8227</td>
+                    <td class="text-end">0.5899</td>
+                    <td class="text-end">3.89&times;</td>
+                    <td class="text-end">96.8%</td>
+                </tr>
+                <tr>
+                    <td>Bootstrapped Grouped Y-Randomization (100&times; 90%)</td>
+                    <td class="text-end">574</td>
+                    <td class="text-end" colspan="6">Real <strong>0.869 &plusmn; 0.003</strong> vs. Null <strong>&minus;0.197 &plusmn; 0.050</strong> (cR&sup2;<sub>p</sub> = 0.898, PASS, <em>p</em> = 2.5 &times; 10<sup>&minus;34</sup>)</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+(function () {
+    // Click-to-copy for terminal commands (matching /models UX)
+    document.querySelectorAll(".copy-cmd-row").forEach(row => {
+        row.addEventListener("click", () => {
+            const cmd = row.dataset.cmd || "";
+            const badge = row.querySelector(".copy-badge");
+            if (navigator.clipboard && cmd) {
+                navigator.clipboard.writeText(cmd).then(() => {
+                    if (badge) {
+                        badge.textContent = "copied!";
+                        setTimeout(() => { badge.textContent = "click to copy"; }, 1600);
+                    }
+                });
+            }
+        });
+    });
+
+    const form = document.getElementById("admet-form");
+    const envSel = document.getElementById("admet-env");
+    const seqInput = document.getElementById("admet-sequences");
+    const errBox = document.getElementById("admet-error");
+    const spinner = document.getElementById("admet-spinner");
+    const resCard = document.getElementById("admet-results-card");
+    const resBody = document.getElementById("admet-results-body");
+    const resMeta = document.getElementById("admet-results-meta");
+    const detailPanels = document.getElementById("admet-detail-panels");
+    let lastData = null;
+
+    function esc(s) {
+        const d = document.createElement("div");
+        d.textContent = s == null ? "" : String(s);
+        return d.innerHTML;
+    }
+
+    document.getElementById("admet-example-btn").addEventListener("click", () => {
+        seqInput.value = ">melittin\nGIGAVLKVLTTGLPALISWIKRKRQQ\n>magainin-2\nGIGKFLHSAKKFGKAFVGEIMNS\n>indolicidin\nILPWKWPWWPWRR";
+    });
+
+    form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        errBox.classList.add("d-none");
+        spinner.classList.remove("d-none");
+        try {
+            const resp = await fetch("/admet/run", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    sequences: seqInput.value,
+                    environment: envSel.value,
+                }),
+            });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.detail || "ADMET prediction failed.");
+            lastData = data;
+
+            resMeta.textContent = `Primary compartment: ${data.primary_environment} • ${data.count} peptide(s) • Cache hits: ${data.cache_hits}`;
+            resBody.innerHTML = "";
+            detailPanels.innerHTML = "";
+
+            data.results.forEach((r, idx) => {
+                if (r.error) {
+                    resBody.insertAdjacentHTML("beforeend", `
+                        <tr>
+                            <td class="small text-muted">${idx + 1}</td>
+                            <td>${esc(r.peptide_name)}</td>
+                            <td class="font-monospace small">${esc(r.sequence)}</td>
+                            <td colspan="5"><span class="badge bg-danger-subtle text-danger">${esc(r.error)}</span></td>
+                        </tr>`);
+                    return;
+                }
+                const ad = r.applicability_domain || {};
+                const adStatus = String(ad.status || "");
+                let adBadge = `<span class="badge bg-secondary-subtle text-secondary-emphasis">${esc(adStatus || "—")}</span>`;
+                if (ad.in_domain === true || adStatus.includes("INSIDE")) {
+                    adBadge = `<span class="badge bg-success-subtle text-success-emphasis">Inside AD</span>`;
+                } else if (ad.in_domain === false || adStatus.includes("OUTSIDE")) {
+                    adBadge = `<span class="badge bg-warning text-dark">⚠ Out of AD</span>`;
+                }
+                const panelId = `admet-panel-${idx}`;
+                resBody.insertAdjacentHTML("beforeend", `
+                    <tr>
+                        <td class="small text-muted">${idx + 1}</td>
+                        <td class="fw-semibold">${esc(r.peptide_name)}</td>
+                        <td class="font-monospace small text-break" style="max-width:220px;">${esc(r.sequence)}</td>
+                        <td class="text-end fw-bold font-monospace">${esc(r.display_value || "—")}</td>
+                        <td class="text-end font-monospace small text-muted">${esc(r.display_95_ci || "—")}</td>
+                        <td class="small">${esc(r.stability_class || "—")}</td>
+                        <td>${adBadge}</td>
+                        <td class="text-end">
+                            <button class="btn btn-sm btn-outline-primary py-0 px-2" type="button"
+                                    data-bs-toggle="collapse" data-bs-target="#${panelId}">Details</button>
+                        </td>
+                    </tr>`);
+
+                // Build expandable detail panel with all compartments, ADMET, cleavage & stabilization
+                const envRows = Object.entries(r.predictions || {}).map(([ename, ev]) =>
+                    `<tr><td class="small">${esc(ename)}</td><td class="text-end font-monospace small fw-semibold">${esc(ev.display_value || "—")}</td><td class="text-end font-monospace small text-muted">${esc(ev.display_95_ci || "—")}</td></tr>`
+                ).join("");
+
+                const admetEntries = Object.entries(r.admet || {}).filter(([k, v]) => typeof v !== "object" && v !== null).slice(0, 14);
+                const admetRows = admetEntries.map(([k, v]) =>
+                    `<div class="col-6 col-md-3"><div class="p-2 rounded border bg-body-tertiary h-100"><div class="small text-muted">${esc(k.replace(/_/g, " "))}</div><div class="fw-semibold font-monospace small">${esc(typeof v === "number" ? Number(v).toFixed(3).replace(/\.000$/, "") : v)}</div></div></div>`
+                ).join("");
+
+                const pcBadges = (r.peptidecutter_top || []).map(p =>
+                    `<span class="badge bg-secondary-subtle text-secondary-emphasis me-1 mb-1">${esc(p.enzyme)}: ${p.count} cut(s)</span>`
+                ).join("") || `<span class="text-muted small">No ExPASy PeptideCutter summary returned.</span>`;
+
+                const modItems = (r.rational_modifications || []).map(m => {
+                    if (typeof m === "string") return `<li>${esc(m)}</li>`;
+                    return `<li><strong>${esc(m.strategy || m.name || m.modification || "Strategy")}</strong>: ${esc(m.predicted_display || m.predicted_t_half || m.description || m.rationale || JSON.stringify(m))}</li>`;
+                }).join("");
+
+                detailPanels.insertAdjacentHTML("beforeend", `
+                    <div class="collapse mb-3" id="${panelId}">
+                        <div class="p-3 rounded border bg-body-tertiary">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <h3 class="h6 fw-bold mb-0">${esc(r.peptide_name)} &mdash; Detailed ADMET, Compartmental Half-Lives &amp; Cleavage</h3>
+                                <span class="small text-muted">${esc(r.engine || "")}</span>
+                            </div>
+                            ${ad.explicit_user_message ? `<div class="alert alert-info py-2 small mb-3">${esc(ad.explicit_user_message)}</div>` : ""}
+                            ${envRows ? `<h4 class="small text-uppercase text-muted fw-bold">Physiological Compartments</h4><table class="table table-sm mb-3"><thead><tr><th>Compartment</th><th class="text-end">t<sub>1/2</sub></th><th class="text-end">95% CI</th></tr></thead><tbody>${envRows}</tbody></table>` : ""}
+                            ${admetRows ? `<h4 class="small text-uppercase text-muted fw-bold">ADMET Properties</h4><div class="row g-2 mb-3">${admetRows}</div>` : ""}
+                            <h4 class="small text-uppercase text-muted fw-bold">ExPASy PeptideCutter / Protease Hotspots</h4>
+                            <div class="mb-3">${pcBadges}</div>
+                            ${modItems ? `<h4 class="small text-uppercase text-muted fw-bold">Rational Stabilization Strategies</h4><ul class="small mb-0">${modItems}</ul>` : ""}
+                        </div>
+                    </div>`);
+            });
+            resCard.classList.remove("d-none");
+        } catch (err) {
+            errBox.textContent = err.message || String(err);
+            errBox.classList.remove("d-none");
+        } finally {
+            spinner.classList.add("d-none");
+        }
+    });
+
+    document.getElementById("admet-dl-json").addEventListener("click", () => {
+        if (!lastData) return;
+        const blob = new Blob([JSON.stringify(lastData, null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "sample_cleaver_admet_results.json";
+        a.click();
+    });
+
+    document.getElementById("admet-dl-csv").addEventListener("click", () => {
+        if (!lastData) return;
+        const cols = ["peptide_name", "sequence", "primary_environment", "display_value", "t_half_seconds", "display_95_ci", "stability_class", "ad_status", "error"];
+        const lines = [cols.join(",")];
+        lastData.results.forEach(r => {
+            const ad = r.applicability_domain || {};
+            const vals = [r.peptide_name, r.sequence, r.primary_environment ?? "", r.display_value ?? "", r.t_half_seconds ?? "", r.display_95_ci ?? "", r.stability_class ?? "", ad.status ?? "", r.error ?? ""];
+            lines.push(vals.map(v => `"${String(v).replace(/"/g, '""')}"`).join(","));
+        });
+        const blob = new Blob([lines.join("\n") + "\n"], { type: "text/csv" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "sample_cleaver_admet_results.csv";
+        a.click();
+    });
+})();
+</script>
+{% endblock %}

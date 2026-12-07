@@ -1,0 +1,344 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <div class="d-flex gap-2 flex-wrap">
+        <a href="/admin/submissions" class="btn btn-outline-secondary btn-sm">&larr; Back to Submissions</a>
+        <a href="/admin" class="btn btn-outline-secondary btn-sm">Administration</a>
+    </div>
+    {% if sub.entry_id %}
+    <a href="/search/peptide/{{ sub.entry_id }}" target="_blank" rel="noopener noreferrer"
+       class="btn btn-outline-primary btn-sm">Open {{ sub.entry_id }} &#8599;</a>
+    {% endif %}
+</div>
+
+{% if message %}<div class="alert alert-success" role="status">{{ message }}</div>{% endif %}
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+
+{% if duplicate_entry_id %}
+<div class="alert alert-warning small">
+    <strong>Sequence already exists:</strong> This exact sequence is already recorded under
+    <a href="/search/peptide/{{ duplicate_entry_id }}" target="_blank" class="font-monospace fw-bold">{{ duplicate_entry_id }}</a>.
+    Approving will attach any submitted name/activities to <code>{{ duplicate_entry_id }}</code> rather than creating a duplicate peptide.
+</div>
+{% endif %}
+
+<div class="row g-4 mb-4">
+    <div class="col-lg-8">
+        <div class="card p-4 h-100">
+            <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
+                <h1 class="h4 fw-bold mb-0">Submission #{{ sub.id }}</h1>
+                <span class="badge {{ 'bg-primary' if sub.submission_type == 'new_peptide' else 'bg-info text-dark' }}">
+                    {{ sub.type_label }}
+                </span>
+                {% if sub.status == 'pending' %}
+                <span class="badge bg-warning text-dark">pending</span>
+                {% elif sub.status == 'approved' %}
+                <span class="badge bg-success">approved</span>
+                {% else %}
+                <span class="badge bg-danger">rejected</span>
+                {% endif %}
+                {% if sub.entry_id %}
+                <span class="badge bg-secondary-subtle text-secondary-emphasis font-monospace">{{ sub.entry_id }}</span>
+                {% endif %}
+                <span class="badge bg-secondary-subtle text-secondary-emphasis border">
+                    {{ sub.activities|length }} activit{{ 'y' if sub.activities|length == 1 else 'ies' }}
+                </span>
+            </div>
+
+            <div class="small text-muted mb-3">
+                Submitted {{ sub.created_at|replace('T', ' ') }} by
+                <strong>{{ sub.submitter_name }}</strong> ({{ sub.submitter_institution }})
+                {% if sub.submitter_email %}
+                &middot; <a href="mailto:{{ sub.submitter_email }}">{{ sub.submitter_email }}</a>
+                {% endif %}
+            </div>
+
+            <h2 class="h6 text-uppercase text-muted fw-bold mb-1">Provided Reference</h2>
+            <div class="bg-body-tertiary p-3 rounded small mb-3">
+                <div style="white-space: pre-wrap;">{{ sub.reference }}</div>
+                {% if sub.doi or sub.pmid %}
+                <div class="d-flex gap-2 flex-wrap mt-2">
+                    {% if sub.doi %}
+                    <a href="https://doi.org/{{ sub.doi }}" target="_blank" rel="noopener" class="badge bg-primary-subtle text-primary-emphasis text-decoration-none">
+                        DOI: {{ sub.doi }} &#8599;
+                    </a>
+                    {% endif %}
+                    {% if sub.pmid %}
+                    <a href="https://pubmed.ncbi.nlm.nih.gov/{{ sub.pmid }}/" target="_blank" rel="noopener" class="badge bg-primary-subtle text-primary-emphasis text-decoration-none">
+                        PMID: {{ sub.pmid }} &#8599;
+                    </a>
+                    {% endif %}
+                </div>
+                {% endif %}
+            </div>
+
+            {% if sub.notes %}
+            <h2 class="h6 text-uppercase text-muted fw-bold mb-1">Contributor Notes</h2>
+            <div class="bg-body-tertiary p-3 rounded small mb-3" style="white-space: pre-wrap;">{{ sub.notes }}</div>
+            {% endif %}
+
+            {% if sub.reviewed_by %}
+            <div class="alert alert-secondary py-2 small mb-0">
+                <strong>{{ sub.status|capitalize }}</strong> by <code>{{ sub.reviewed_by }}</code>
+                on {{ sub.reviewed_at|replace('T', ' ') if sub.reviewed_at else '' }}.
+                {% if sub.review_note %}<div class="mt-1">Note: {{ sub.review_note }}</div>{% endif %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card p-4 h-100">
+            <h2 class="h5 fw-bold mb-2">Reject Submission</h2>
+            <p class="small text-muted">
+                If the reference cannot be verified, the sequence is invalid, or the measurement is a duplicate,
+                reject the submission with an internal note.
+            </p>
+            <form method="post" action="/admin/submissions/{{ sub.id }}/reject">
+                <div class="mb-3">
+                    <label for="reject_note" class="form-label small text-muted text-uppercase fw-bold">Rejection Reason</label>
+                    <textarea id="reject_note" name="review_note" class="form-control form-control-sm" rows="3"
+                              placeholder="Explain why this submission was declined...">{{ sub.review_note or '' }}</textarea>
+                </div>
+                <button type="submit" class="btn btn-outline-danger btn-sm w-100"
+                        {{ 'disabled' if sub.status == 'approved' else '' }}>
+                    Reject Submission
+                </button>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Review, Edit & Approve Form -->
+<div class="card p-4">
+    <h2 class="h5 fw-bold mb-2">Review &amp; Approve for Publication</h2>
+    <p class="small text-muted mb-3">
+        You may polish any field or biological activity below before publishing. Approving writes directly into the live
+        <code>peptides</code>, <code>activities</code>, <code>bibliography</code>, and <code>activity_references</code> tables.
+    </p>
+
+    <form id="adminApproveForm" method="post" action="/admin/submissions/{{ sub.id }}/approve">
+        <input type="hidden" id="adminActivitiesJson" name="activities_json" value="[]">
+        <input type="hidden" id="adminLegacyGroup" name="activity_group" value="{{ sub.activity_group or '' }}">
+        <input type="hidden" id="adminLegacyTarget" name="target_organism" value="{{ sub.target_organism or '' }}">
+        <input type="hidden" id="adminLegacyMetric" name="activity_type" value="{{ sub.activity_type or '' }}">
+        <input type="hidden" id="adminLegacyValue" name="value" value="{{ sub.value if sub.value is not none else '' }}">
+        <input type="hidden" id="adminLegacyUnit" name="unit" value="{{ sub.unit or '' }}">
+        <input type="hidden" id="adminLegacyMoa" name="mechanism_of_action" value="{{ sub.mechanism_of_action or '' }}">
+
+        <div class="row g-3 mb-4">
+            {% if sub.submission_type == 'new_peptide' %}
+            <div class="col-md-12">
+                <label class="form-label small text-muted text-uppercase fw-bold">Sequence</label>
+                <textarea class="form-control form-control-sm font-monospace" name="sequence" rows="2">{{ sub.sequence or '' }}</textarea>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label small text-muted text-uppercase fw-bold">Peptide Name</label>
+                <input class="form-control form-control-sm" name="peptide_name" value="{{ sub.peptide_name or '' }}">
+            </div>
+            <div class="col-md-4">
+                <label class="form-label small text-muted text-uppercase fw-bold">Source Organism</label>
+                <input class="form-control form-control-sm" name="source_organism" value="{{ sub.source_organism or '' }}">
+            </div>
+            <div class="col-md-4">
+                <label class="form-label small text-muted text-uppercase fw-bold">SMILES</label>
+                <input class="form-control form-control-sm font-monospace" name="smiles" value="{{ sub.smiles or '' }}">
+            </div>
+            {% endif %}
+
+            <div class="col-md-5">
+                <label class="form-label small text-muted text-uppercase fw-bold">Primary DOI (auto-searches PMID)</label>
+                <input class="form-control form-control-sm font-monospace" id="adminSubDoi" name="doi" value="{{ sub.doi or '' }}">
+            </div>
+            <div class="col-md-4">
+                <label class="form-label small text-muted text-uppercase fw-bold">Primary PMID (auto-searches DOI)</label>
+                <input class="form-control form-control-sm font-monospace" id="adminSubPmid" name="pmid" value="{{ sub.pmid or '' }}">
+            </div>
+            <div class="col-md-3 d-flex align-items-end">
+                <button type="button" class="btn btn-outline-primary btn-sm w-100" id="adminSubRefLookupBtn">
+                    Search DOI &harr; PMID
+                </button>
+            </div>
+            <div class="col-12 mt-0">
+                <div id="adminSubRefStatus" class="small text-muted"></div>
+            </div>
+
+            <div class="col-md-12">
+                <label class="form-label small text-muted text-uppercase fw-bold">Primary Reference</label>
+                <input class="form-control form-control-sm" id="adminSubRef" name="reference" value="{{ sub.reference or '' }}" required>
+            </div>
+        </div>
+
+        <div class="border-top pt-3 mb-4">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                <h3 class="h6 fw-bold text-uppercase text-muted mb-0">Biological Activities ({{ sub.activities|length }})</h3>
+                <button type="button" class="btn btn-outline-primary btn-sm" id="adminAddActivityBtn">+ Add Activity</button>
+            </div>
+            <div id="adminActivitiesContainer" class="d-flex flex-column gap-3"></div>
+        </div>
+
+        <div class="row g-3">
+            <div class="col-md-8">
+                <label class="form-label small text-muted text-uppercase fw-bold">Admin Review Note (optional)</label>
+                <input class="form-control form-control-sm" name="review_note"
+                       placeholder="e.g. Verified DOI and Table 2 values.">
+            </div>
+            <div class="col-md-4 d-flex align-items-end">
+                <button type="submit" class="btn btn-success btn-sm w-100"
+                        {{ 'disabled' if sub.status == 'approved' else '' }}>
+                    Approve &amp; Publish to Database
+                </button>
+            </div>
+        </div>
+    </form>
+</div>
+
+<script id="initialSubActivities" type="application/json">{{ sub.activities | tojson }}</script>
+<script src="/static/js/ref_lookup.js"></script>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const formEl = document.getElementById("adminApproveForm");
+    const container = document.getElementById("adminActivitiesContainer");
+    const addBtn = document.getElementById("adminAddActivityBtn");
+    const hiddenJson = document.getElementById("adminActivitiesJson");
+    const mainDoi = document.getElementById("adminSubDoi");
+    const mainPmid = document.getElementById("adminSubPmid");
+    const mainRef = document.getElementById("adminSubRef");
+
+    if (window.SampleRefLookup) {
+        window.SampleRefLookup.bindPair({
+            doiInput: mainDoi,
+            pmidInput: mainPmid,
+            refInput: mainRef,
+            statusEl: document.getElementById("adminSubRefStatus"),
+            lookupBtn: document.getElementById("adminSubRefLookupBtn"),
+        });
+    }
+
+    function createRow(act = {}) {
+        const card = document.createElement("div");
+        card.className = "border rounded p-3 bg-body-tertiary admin-act-card";
+        card.innerHTML = `
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="small fw-bold text-uppercase text-muted act-title">Activity</span>
+                <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2 remove-btn">Remove</button>
+            </div>
+            <div class="row g-2">
+                <div class="col-md-4">
+                    <label class="form-label small text-muted mb-1">Activity Group</label>
+                    <input class="form-control form-control-sm" data-field="activity_group">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small text-muted mb-1">Target Organism / Cell Line</label>
+                    <input class="form-control form-control-sm" data-field="target_organism">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small text-muted mb-1">Assay Metric</label>
+                    <input class="form-control form-control-sm" data-field="activity_type">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small text-muted mb-1">Value</label>
+                    <input class="form-control form-control-sm font-monospace" data-field="value">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small text-muted mb-1">Unit</label>
+                    <input class="form-control form-control-sm font-monospace" data-field="unit">
+                </div>
+                <div class="col-md-8">
+                    <label class="form-label small text-muted mb-1">Mechanism of Action</label>
+                    <input class="form-control form-control-sm" data-field="mechanism_of_action">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small text-muted mb-1">Activity DOI</label>
+                    <input class="form-control form-control-sm font-monospace" data-field="doi" placeholder="Inherits primary if empty">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small text-muted mb-1">Activity PMID</label>
+                    <input class="form-control form-control-sm font-monospace" data-field="pmid" placeholder="Inherits primary if empty">
+                </div>
+                <div class="col-md-5">
+                    <label class="form-label small text-muted mb-1">Activity Reference</label>
+                    <input class="form-control form-control-sm" data-field="reference" placeholder="Inherits primary if empty">
+                </div>
+            </div>
+            <div class="small text-muted act-ref-status mt-1"></div>
+        `;
+        const fields = ["activity_group", "target_organism", "activity_type", "value", "unit", "mechanism_of_action", "doi", "pmid", "reference"];
+        fields.forEach((f) => {
+            const val = act[f];
+            card.querySelector(`[data-field="${f}"]`).value = (val !== undefined && val !== null) ? String(val) : "";
+        });
+
+        if (window.SampleRefLookup) {
+            window.SampleRefLookup.bindPair({
+                doiInput: card.querySelector('[data-field="doi"]'),
+                pmidInput: card.querySelector('[data-field="pmid"]'),
+                refInput: card.querySelector('[data-field="reference"]'),
+                statusEl: card.querySelector(".act-ref-status"),
+            });
+        }
+
+        card.querySelector(".remove-btn").addEventListener("click", () => {
+            card.remove();
+            refreshTitles();
+        });
+        return card;
+    }
+
+    function refreshTitles() {
+        [...container.querySelectorAll(".admin-act-card")].forEach((c, i) => {
+            c.querySelector(".act-title").textContent = `Activity #${i + 1}`;
+        });
+    }
+
+    function syncActivities() {
+        const list = [];
+        container.querySelectorAll(".admin-act-card").forEach((c) => {
+            const get = (f) => (c.querySelector(`[data-field="${f}"]`).value || "").trim();
+            const row = {
+                activity_group: get("activity_group"),
+                target_organism: get("target_organism"),
+                activity_type: get("activity_type"),
+                value: get("value"),
+                unit: get("unit"),
+                mechanism_of_action: get("mechanism_of_action"),
+                doi: get("doi") || mainDoi.value.trim(),
+                pmid: get("pmid") || mainPmid.value.trim(),
+                reference: get("reference") || mainRef.value.trim(),
+            };
+            if (row.activity_group || row.target_organism || row.activity_type || row.value || row.unit || row.mechanism_of_action) {
+                list.push(row);
+            }
+        });
+        hiddenJson.value = JSON.stringify(list);
+        const first = list[0] || {};
+        document.getElementById("adminLegacyGroup").value = first.activity_group || "";
+        document.getElementById("adminLegacyTarget").value = first.target_organism || "";
+        document.getElementById("adminLegacyMetric").value = first.activity_type || "";
+        document.getElementById("adminLegacyValue").value = first.value || "";
+        document.getElementById("adminLegacyUnit").value = first.unit || "";
+        document.getElementById("adminLegacyMoa").value = first.mechanism_of_action || "";
+    }
+
+    const initial = JSON.parse(document.getElementById("initialSubActivities").textContent || "[]");
+    if (initial.length) {
+        initial.forEach((a) => container.appendChild(createRow(a)));
+    } else {
+        container.appendChild(createRow({}));
+    }
+    refreshTitles();
+    syncActivities();
+
+    addBtn.addEventListener("click", () => {
+        container.appendChild(createRow({
+            doi: mainDoi.value.trim(),
+            pmid: mainPmid.value.trim(),
+            reference: mainRef.value.trim(),
+        }));
+        refreshTitles();
+    });
+
+    formEl.addEventListener("submit", syncActivities);
+});
+</script>
+{% endblock %}

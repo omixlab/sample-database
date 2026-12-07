@@ -1,0 +1,403 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <div class="d-flex gap-2 flex-wrap">
+        <a href="/admin/issues" class="btn btn-outline-secondary btn-sm">&larr; Back to Issue Queue</a>
+        <a href="/admin" class="btn btn-outline-secondary btn-sm">Administration</a>
+    </div>
+    <div class="d-flex gap-2 flex-wrap align-items-center">
+        <a href="/search/peptide/{{ issue.entry_id }}" target="_blank" rel="noopener noreferrer"
+           class="btn btn-outline-primary btn-sm">Public Peptide Page &#8599;</a>
+        {% if is_curation_reviewable %}
+        <a href="/admin/curation/record/{{ issue.entry_id }}" class="btn btn-outline-info btn-sm">
+            Open in Curation Queue
+        </a>
+        {% endif %}
+    </div>
+</div>
+
+{% if message %}<div class="alert alert-success" role="status">{{ message }}</div>{% endif %}
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+
+<!-- Issue Report Details & Status Controls -->
+<div class="row g-4 mb-4">
+    <div class="col-lg-8">
+        <div class="card p-4 h-100">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+                <div>
+                    <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
+                        <h1 class="h4 fw-bold mb-0">
+                            Issue #{{ issue.id }} &mdash; <span class="font-monospace text-gradient">{{ issue.entry_id }}</span>
+                        </h1>
+                        {% if issue.status == 'open' %}
+                        <span class="badge bg-warning text-dark">open</span>
+                        {% elif issue.status == 'resolved' %}
+                        <span class="badge bg-success">resolved</span>
+                        {% else %}
+                        <span class="badge bg-secondary">dismissed</span>
+                        {% endif %}
+                        {% if issue.action_type in ('remove_peptide', 'remove_activity') %}
+                        <span class="badge bg-danger">{{ issue.action_label }}</span>
+                        {% elif issue.action_type == 'comment' %}
+                        <span class="badge bg-info text-dark">{{ issue.action_label }}</span>
+                        {% else %}
+                        <span class="badge bg-primary">{{ issue.action_label }}</span>
+                        {% endif %}
+                        <span class="badge bg-info-subtle text-info-emphasis border border-info text-capitalize">{{ issue.scope }}</span>
+                        {% if issue.field_name %}
+                        <span class="badge bg-secondary-subtle text-secondary-emphasis font-monospace">{{ issue.field_name }}</span>
+                        {% endif %}
+                    </div>
+                    <div class="small text-muted">
+                        Submitted {{ issue.created_at|replace('T', ' ') }}
+                        by <strong>{{ issue.reporter_name or 'Anonymous' }}</strong>
+                        {% if issue.reporter_email %}
+                        (&lt;<a href="mailto:{{ issue.reporter_email }}">{{ issue.reporter_email }}</a>&gt;)
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            {% if issue.target_summary %}
+            <div class="alert alert-warning py-2 small mb-3">
+                <strong>Flagged item:</strong> {{ issue.target_summary }}
+                {% if issue.activity_id %}<span class="ms-1 text-muted font-monospace">(Activity #{{ issue.activity_id }})</span>{% endif %}
+            </div>
+            {% endif %}
+
+            <h2 class="h6 text-uppercase text-muted fw-bold mb-2">User Description</h2>
+            <div class="bg-body-tertiary p-3 rounded mb-3" style="white-space: pre-wrap;">{{ issue.description }}</div>
+
+            {% if issue.suggested_value %}
+            <h2 class="h6 text-uppercase text-muted fw-bold mb-2">Suggested Correction / Reference</h2>
+            <div class="bg-body-tertiary p-3 rounded font-monospace small mb-3">{{ issue.suggested_value }}</div>
+            {% endif %}
+
+            {% if issue.resolved_by %}
+            <div class="alert alert-secondary py-2 small mb-0">
+                <strong>{{ issue.status|capitalize }}</strong> by <code>{{ issue.resolved_by }}</code>
+                on {{ issue.resolved_at|replace('T', ' ') if issue.resolved_at else '' }}.
+                {% if issue.resolution_note %}
+                <div class="mt-1">Note: {{ issue.resolution_note }}</div>
+                {% endif %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card p-4 h-100">
+            <h2 class="h5 fw-bold mb-3">Triage &amp; Status</h2>
+            <p class="small text-muted">
+                Apply a correction below to auto-resolve this report, or update its status directly here
+                (for example, to dismiss a false alarm after checking the source).
+            </p>
+            <form method="post" action="/admin/issues/{{ issue.id }}/status">
+                <div class="mb-3">
+                    <label for="triage_note" class="form-label small text-muted text-uppercase fw-bold">Admin Note</label>
+                    <textarea id="triage_note" name="resolution_note" class="form-control form-control-sm" rows="3"
+                              placeholder="Optional note explaining what was checked or changed...">{{ issue.resolution_note or '' }}</textarea>
+                </div>
+                <div class="d-grid gap-2">
+                    {% if issue.status != 'resolved' %}
+                    <button type="submit" name="status" value="resolved" class="btn btn-success btn-sm">
+                        Mark as Resolved
+                    </button>
+                    {% endif %}
+                    {% if issue.status != 'dismissed' %}
+                    <button type="submit" name="status" value="dismissed" class="btn btn-outline-secondary btn-sm">
+                        Dismiss Issue
+                    </button>
+                    {% endif %}
+                    {% if issue.status != 'open' %}
+                    <button type="submit" name="status" value="open" class="btn btn-outline-warning btn-sm">
+                        Reopen Issue
+                    </button>
+                    {% endif %}
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+{% if not record %}
+<div class="alert alert-danger">
+    Peptide <code class="fw-bold">{{ issue.entry_id }}</code> is no longer present in the database.
+</div>
+{% else %}
+
+{% if issue.action_type == 'remove_peptide' %}
+<div class="card border-danger p-4 mb-4">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+        <h2 class="h5 fw-bold text-danger mb-0">Requested Action: Remove Peptide Record</h2>
+        <span class="badge bg-danger">Suggest Peptide Removal</span>
+    </div>
+    <p class="small text-muted mb-3">
+        The reporter suggested removing <code>{{ issue.entry_id }}</code> from the database.
+        Deleting it removes the entry immediately and records a durable <code>__deleted__</code> override
+        in <code>peptide_overrides</code> so future pipeline rebuilds keep it removed.
+    </p>
+    <form method="post" action="/admin/issues/{{ issue.id }}/delete-peptide"
+          class="row g-2 align-items-center"
+          onsubmit="return confirm('Permanently remove peptide {{ issue.entry_id }} and record a durable deletion override?');">
+        <input type="hidden" name="mark_resolved" value="1">
+        <div class="col-md-8">
+            <input class="form-control form-control-sm" name="resolution_note"
+                   placeholder="Optional reason for removing this peptide (recorded on the issue)...">
+        </div>
+        <div class="col-md-4 text-md-end">
+            <button type="submit" class="btn btn-danger btn-sm w-100">
+                Remove Peptide {{ issue.entry_id }} &amp; Resolve
+            </button>
+        </div>
+    </form>
+</div>
+{% endif %}
+
+{# Macro-like ordering: if the issue targets an activity, place Activity Corrections first; otherwise Peptide/Metadata first. #}
+{% set activity_first = (issue.scope == 'activity') %}
+
+{% macro activity_section() %}
+<div class="card p-4 mb-4">
+    <h2 class="h5 fw-bold mb-2">Correct Biological Activities</h2>
+    <p class="small text-muted mb-3">
+        Activity edits are applied immediately, recompute derived concentration values (mM, &micro;g/mL, potency),
+        and are recorded durably in <code>activity_overrides</code>.
+    </p>
+
+    {% if flagged_activity %}
+    <div class="border border-warning rounded p-3 mb-4 bg-body-tertiary">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <h3 class="h6 fw-bold mb-0">
+                Flagged Activity <span class="font-monospace">#{{ flagged_activity.id }}</span>
+            </h3>
+            <span class="badge bg-warning text-dark">Targeted by this issue</span>
+        </div>
+        <form method="post" action="/admin/issues/{{ issue.id }}/fix-activity">
+            <input type="hidden" name="activity_id" value="{{ flagged_activity.id }}">
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label class="form-label small text-muted text-uppercase fw-bold">Activity Group</label>
+                    <input class="form-control form-control-sm" name="activity_group" value="{{ flagged_activity.activity_group or '' }}">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small text-muted text-uppercase fw-bold">Target Organism / Cell</label>
+                    <input class="form-control form-control-sm" name="target_organism" value="{{ flagged_activity.target_organism or '' }}">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small text-muted text-uppercase fw-bold">Activity Metric (MIC, IC50...)</label>
+                    <input class="form-control form-control-sm" name="activity_type" value="{{ flagged_activity.activity_type or '' }}">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small text-muted text-uppercase fw-bold">Value</label>
+                    <input class="form-control form-control-sm font-monospace" name="value"
+                           value="{{ flagged_activity.value if flagged_activity.value is not none else '' }}">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small text-muted text-uppercase fw-bold">Unit</label>
+                    <input class="form-control form-control-sm font-monospace" name="unit" value="{{ flagged_activity.unit or '' }}">
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small text-muted text-uppercase fw-bold">Mechanism of Action</label>
+                    <input class="form-control form-control-sm" name="mechanism_of_action" value="{{ flagged_activity.mechanism_of_action or '' }}">
+                </div>
+            </div>
+            <div class="row g-2 align-items-center mt-3">
+                <div class="col-md-5">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="resolve_flagged_act" name="mark_resolved" value="1"
+                               {{ 'checked' if issue.status == 'open' else '' }}>
+                        <label class="form-check-label small" for="resolve_flagged_act">Mark issue as resolved when saving</label>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <input class="form-control form-control-sm" name="resolution_note" placeholder="Optional resolution note...">
+                </div>
+                <div class="col-md-3 text-md-end">
+                    <button type="submit" class="btn btn-gradient btn-sm w-100">Save Activity Fix</button>
+                </div>
+            </div>
+        </form>
+        <hr class="my-3">
+        <form method="post" action="/admin/issues/{{ issue.id }}/delete-activity"
+              class="d-flex justify-content-between align-items-center flex-wrap gap-2"
+              onsubmit="return confirm('Delete activity #{{ flagged_activity.id }} from {{ issue.entry_id }}?');">
+            <input type="hidden" name="activity_id" value="{{ flagged_activity.id }}">
+            <input type="hidden" name="mark_resolved" value="1">
+            <span class="small text-muted">Is this measurement a duplicate or completely erroneous?</span>
+            <button type="submit" class="btn btn-outline-danger btn-sm">Delete Activity #{{ flagged_activity.id }} &amp; Resolve</button>
+        </form>
+    </div>
+    {% elif issue.activity_id %}
+    <div class="alert alert-secondary small mb-3">
+        Activity <code class="fw-bold">#{{ issue.activity_id }}</code> is no longer present on this peptide (it may have been deleted or renumbered).
+    </div>
+    {% endif %}
+
+    {% if activities %}
+    <h3 class="h6 fw-bold mb-2">All Activities on {{ issue.entry_id }} ({{ activities|length }})</h3>
+    <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Group</th>
+                    <th>Target Organism / Cell</th>
+                    <th>Metric</th>
+                    <th>Value</th>
+                    <th>Unit</th>
+                    <th class="text-end">Edit</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for act in activities %}
+                <tr class="{{ 'table-warning' if issue.activity_id and act.id == issue.activity_id else '' }}">
+                    <td class="font-monospace small">#{{ act.id }}</td>
+                    <td>{{ act.activity_group or '—' }}</td>
+                    <td class="fw-semibold">{{ act.target_organism or '—' }}</td>
+                    <td>{{ act.activity_type or '—' }}</td>
+                    <td class="font-monospace">{{ act.value if act.value is not none else '—' }}</td>
+                    <td class="font-monospace">{{ act.unit or '—' }}</td>
+                    <td class="text-end">
+                        <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2"
+                                data-bs-toggle="collapse" data-bs-target="#editAct{{ act.id }}">
+                            Edit
+                        </button>
+                    </td>
+                </tr>
+                <tr class="collapse" id="editAct{{ act.id }}">
+                    <td colspan="7" class="bg-body-tertiary p-3">
+                        <form method="post" action="/admin/issues/{{ issue.id }}/fix-activity" class="row g-2 align-items-end">
+                            <input type="hidden" name="activity_id" value="{{ act.id }}">
+                            <div class="col-md-2">
+                                <label class="form-label small text-muted mb-1">Group</label>
+                                <input class="form-control form-control-sm" name="activity_group" value="{{ act.activity_group or '' }}">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label small text-muted mb-1">Target Organism</label>
+                                <input class="form-control form-control-sm" name="target_organism" value="{{ act.target_organism or '' }}">
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label small text-muted mb-1">Metric</label>
+                                <input class="form-control form-control-sm" name="activity_type" value="{{ act.activity_type or '' }}">
+                            </div>
+                            <div class="col-md-1">
+                                <label class="form-label small text-muted mb-1">Value</label>
+                                <input class="form-control form-control-sm font-monospace" name="value"
+                                       value="{{ act.value if act.value is not none else '' }}">
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label small text-muted mb-1">Unit</label>
+                                <input class="form-control form-control-sm font-monospace" name="unit" value="{{ act.unit or '' }}">
+                            </div>
+                            <div class="col-md-2 d-flex gap-1">
+                                <input type="hidden" name="mark_resolved" value="1">
+                                <button type="submit" class="btn btn-gradient btn-sm flex-grow-1">Save</button>
+                            </div>
+                        </form>
+                        <form method="post" action="/admin/issues/{{ issue.id }}/delete-activity" class="mt-2 text-end"
+                              onsubmit="return confirm('Delete activity #{{ act.id }}?');">
+                            <input type="hidden" name="activity_id" value="{{ act.id }}">
+                            <input type="hidden" name="mark_resolved" value="1">
+                            <button type="submit" class="btn btn-link btn-sm text-danger p-0">Delete activity #{{ act.id }}</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="small text-muted mb-0">No biological activities recorded for this peptide.</p>
+    {% endif %}
+</div>
+{% endmacro %}
+
+{% macro peptide_section() %}
+<div class="card p-4 mb-4">
+    <h2 class="h5 fw-bold mb-2">Correct Peptide Record &amp; Metadata</h2>
+    <p class="small text-muted mb-3">
+        Changes here update <code>peptides</code> immediately and are persisted in <code>peptide_overrides</code>
+        so they survive future pipeline rebuilds.
+    </p>
+    <form method="post" action="/admin/issues/{{ issue.id }}/fix-peptide">
+        <div class="row g-3">
+            {% for field in editable_peptide_fields %}
+            <div class="col-md-6">
+                <label for="pf_{{ field }}" class="form-label small text-muted text-uppercase fw-bold">
+                    {{ field.replace('_', ' ') }}
+                    {% if issue.field_name == field %}
+                    <span class="badge bg-warning text-dark ms-1">flagged</span>
+                    {% endif %}
+                </label>
+                {% if field in ('sequence', 'SMILES', 'Reference', 'Biological_Activity') %}
+                <textarea class="form-control form-control-sm {{ 'font-monospace' if field in ('sequence', 'SMILES') else '' }}"
+                          id="pf_{{ field }}" name="{{ field }}" rows="2">{{ record[field] or '' }}</textarea>
+                {% else %}
+                <input class="form-control form-control-sm" id="pf_{{ field }}" name="{{ field }}"
+                       value="{{ record[field] or '' }}">
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        <div class="row g-2 align-items-center mt-3">
+            <div class="col-md-5">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="resolve_pep" name="mark_resolved" value="1"
+                           {{ 'checked' if issue.status == 'open' else '' }}>
+                    <label class="form-check-label small" for="resolve_pep">Mark issue as resolved when saving</label>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <input class="form-control form-control-sm" name="resolution_note" placeholder="Optional resolution note...">
+            </div>
+            <div class="col-md-3 text-md-end">
+                <button type="submit" class="btn btn-gradient btn-sm w-100">Save Peptide Changes</button>
+            </div>
+        </div>
+    </form>
+
+    <hr class="my-4">
+    <h3 class="h6 fw-bold mb-2">Peptide Names / Synonyms</h3>
+    <div class="d-flex flex-wrap gap-2 mb-3">
+        {% if names %}
+            {% for n in names %}
+            <span class="badge bg-secondary-subtle text-secondary-emphasis border d-inline-flex align-items-center gap-2 p-2">
+                <span>{{ n.name }}{% if n.source_db %} <span class="text-muted">({{ n.source_db }})</span>{% endif %}</span>
+                <form method="post" action="/admin/issues/{{ issue.id }}/delete-name" class="d-inline m-0"
+                      onsubmit="return confirm('Remove name {{ n.name }}?');">
+                    <input type="hidden" name="name" value="{{ n.name }}">
+                    <button type="submit" class="btn-close" style="font-size: 0.6rem;" aria-label="Remove {{ n.name }}"></button>
+                </form>
+            </span>
+            {% endfor %}
+        {% else %}
+            <span class="small text-muted">No names recorded yet.</span>
+        {% endif %}
+    </div>
+    <form method="post" action="/admin/issues/{{ issue.id }}/add-name" class="row g-2 align-items-end">
+        <div class="col-md-5">
+            <label for="new_pep_name" class="form-label small text-muted text-uppercase fw-bold">Add Name</label>
+            <input id="new_pep_name" name="name" class="form-control form-control-sm" placeholder="e.g., Magainin-2" required>
+        </div>
+        <div class="col-md-4">
+            <label for="new_pep_source" class="form-label small text-muted text-uppercase fw-bold">Source</label>
+            <input id="new_pep_source" name="source_db" class="form-control form-control-sm" value="Admin curation">
+        </div>
+        <div class="col-md-3">
+            <button type="submit" class="btn btn-outline-primary btn-sm w-100">Add Name</button>
+        </div>
+    </form>
+</div>
+{% endmacro %}
+
+{% if activity_first %}
+    {{ activity_section() }}
+    {{ peptide_section() }}
+{% else %}
+    {{ peptide_section() }}
+    {{ activity_section() }}
+{% endif %}
+
+{% endif %}
+{% endblock %}
